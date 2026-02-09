@@ -1,4 +1,6 @@
 import { Operators, arithmeticOps, scalar, arrayOf, isType, hasop0, hasop, canop, divmodto, Immutable, builtinNumber } from "./core";
+import real from './real';
+import big from './big';
 
 //-----------------------------------------------------------------------------
 // Generics
@@ -51,9 +53,7 @@ class extentT<T extends hasop<'add'|'sub'|'lt'>> {
 	}
 }
 
-export type canDenominator = hasop<'from'|'recip'|'lt'> & divmodto<any>;
-
-export type GenTypes = number | bigint | arithmeticOps<any, any>;
+export type denominatorOps = hasop<'from'|'recip'|'lt'> & divmodto<any>;
 
 export const gen = {
 	zero<T extends canop<'from'>|canop<'sub'>|canop<'scale'>>(a: T): T {
@@ -67,14 +67,28 @@ export const gen = {
 	dup<T extends canop<'dup'>>(a: T) 		: T	{ return typeof a === 'object' ? a.dup() : a; },
 	neg<T extends canop<'neg'>>(a: T)		: T	{ return typeof a === 'object' ? a.neg() : -a as T; },
 	abs<T extends canop<'abs'>>(a: T) 		: T	{ return typeof a === 'object' ? a.abs() : Math.abs(a as number) as T; },
-	add<T extends canop<'add'>>(a: T, b: T)	: T	{ return typeof a === 'object' ? a.add(b) : (a as number) + (b as number) as T; },
-	sub<T extends canop<'sub'>>(a: T, b: T)	: T	{ return typeof a === 'object' ? a.sub(b) : (a as number) - (b as number) as T; },
+	add<T extends canop<'add'>>(a: T, b: T)	: T	{ return !b ? a : typeof a === 'object' ? a.add(b) : (a as number) + (b as number) as T; },
+	sub<T extends canop<'sub'>>(a: T, b: T)	: T	{ return !b ? a : typeof a === 'object' ? a.sub(b) : (a as number) - (b as number) as T; },
 	mul<T extends canop<'mul'>>(a: T, b: T)	: T	{ return typeof a === 'object' ? a.mul(b) : (a as number) * (b as number) as T; },
 	div<T extends canop<'div'>>(a: T, b: T)	: T	{ return typeof a === 'object' ? a.div(b) : (a as number) / (b as number) as T; },
 
 	sign<T extends canop<'sign'>>(a: T) 		{ return typeof a === 'object' ? a.sign() : a as number; },
 	eq<T extends canop<'eq'>>(a: T, b: T)		{ return typeof a === 'object' ? a.eq(b) : a === b; },
 	lt<T extends canop<'lt'>>(a: T, b: T)		{ return typeof a === 'object' ? a.lt(b) : a < b; },
+
+	approx<T extends canop<'sub'|'valueOf'>>(a: T, b: T, tol = 1e-8) {
+		return Math.abs(typeof a === 'object' ? a.sub(b).valueOf() : (a as number) - (b as number)) < tol;
+	},
+	approx0<T extends canop<'mag'>|canop<'sign'>>(a: T, tol = 1e-8): boolean {
+		return	typeof a === 'number'	? Math.abs(a) < tol
+			:	typeof a === 'bigint'	? a === 0n
+			:	hasop('sign')(a)		? a.sign() === 0
+			:	this.approx0((a as any).mag(), tol);
+	},
+
+	rpow<T extends canop<'rpow'>>(a: T, n: number, d: number): T {
+		return typeof a === 'object' ? a.rpow(n, d) : Math.pow(a as number, n / d) as T;
+	},
 
 	ipow<T extends hasop<'mul'>>(base: T, exp: number, one?: T): T {
 		let result = exp & 1 ? base : one;
@@ -85,12 +99,12 @@ export const gen = {
 		}
 		return result!;
 	},
+	genipow<T extends canop<'mul'>>(base: T, exp: number, one?: T): T {
+		return typeof base === 'object' ? this.ipow(base as any, exp, one) : ((base as number) ** exp) as T;
+	},
 
-
-	copySign<A extends canop<'abs'|'neg'>, B extends canop<'sign'>>(a: A, b: B) {
-		return this.sign(b) < 0
-			? (typeof a === 'object' ? a.abs().neg() : -Math.abs(a as number))
-			: this.abs(a);
+	copySign<A extends canop<'sign'|'neg'>, B extends canop<'sign'>>(a: A, b: B) {
+		return this.negate(a, this.sign(a) < 0 !== this.sign(b) < 0);
 	},
 	negate<T extends canop<'neg'>>(a: T, b: boolean) {
 		return b ? this.neg(a) : a;
@@ -112,24 +126,52 @@ export const gen = {
 		return a.lt(b) ? -1 : b.lt(a) ? 1 : 0;
 	},
 
-	gcd<T extends hasop<'sign'|'abs'|'dup'> & divmodto<any>>(...values: T[]): T {
-		let a: T | undefined;
-		for (let b of values) {
-			b = b.dup().abs();
-			if (a && a.sign() !== 0) {
-				while (b.sign() !== 0) {
-					a.divmod(b);
-					[a, b] = [b, a];
+	gcd<T extends builtinNumber | (hasop<'sign'|'abs'|'dup'> & divmodto<any>) | hasop<'sign'|'abs'|'mod'> | hasop<'valueOf'|'from'>>(...values: T[]): T {
+		return (values.length === 0				? undefined
+			:	typeof values[0] === 'number'	? real.gcd(values as any)
+			:	typeof values[0] === 'bigint'	? big.gcd(values as any)
+			:	hasop0('divmod', values[0])		? forDivmod(values as any)
+			: 	hasop0('mod', values[0])		? forMod(values as any)
+			: 	forValueof(values as any)
+		) as T;
+
+		function forDivmod<T extends hasop<'sign'|'abs'|'dup'|'divmod', T>>(values: T[]): T {
+			let a: T | undefined;
+			for (let b of values) {
+				b = b.dup();//.abs();
+				if (a && a.sign() !== 0) {
+					while (b.sign() !== 0) {
+						a.divmod(b);
+						[a, b] = [b, a];
+					}
+				} else {
+					a = b;
 				}
-			} else {
-				a = b;
 			}
+			return a!;
 		}
-		return a!;
+		function forMod<T extends hasop<'sign'|'abs'|'mod', T>>(values: T[]): T {
+			let a: T | undefined;
+			for (let b of values) {
+				//b = b.abs();
+				if (a && a.sign() !== 0) {
+					while (b.sign() !== 0)
+						[a, b] = [b, a.mod(b)];
+				} else {
+					a = b;
+				}
+			}
+			return a!;
+		}
+		function forValueof<T extends hasop<'valueOf'|'from', T>>(values: T[]): T {
+			return values[0].from(real.gcd(...values.map(Number)));
+		}
 	},
 
-	extendedGcd<T extends hasop<'sub'|'mul'|'scale'|'sign'|'abs'|'dup'> & divmodto<any>>(a: T, b: T, one: T) {
+	extendedGcd<T extends hasop<'dup'|'sub'|'mul'|'scale'|'sign'> & divmodto<any>>(a: T, b: T, one: T) {
 		let s0 = one, s = one.scale(0), t0 = s, t = one;
+		a = a.dup();
+		b = b.dup();
 		while (b.sign() !== 0) {
 			const q	= a.divmod(b);
 			[a, b, s0, t0, s, t] = [b, a, s, t, s0.sub(s.mul(q)), t0.sub(t.mul(q))];
@@ -138,6 +180,16 @@ export const gen = {
 		return { g: a, x: s0, y: t0 };
 	},
 
+	inverseMod<T extends hasop<'dup'|'sub'|'mul'|'div'|'sign'> & divmodto<any>>(a: T, b: T, one: T) {
+		let t0 = one, t1 = gen.zero(one);
+		a = a.dup();
+		b = b.dup();
+		while (b.sign() !== 0) {
+			const q	= a.divmod(b);
+			[a, b, t0, t1] = [b, a, t1, t0.sub(t1.mul(q))];
+		}
+		return t0.div(a);
+	},
 
 	lcm<T extends hasop<'divmod'|'sign'|'dup'|'abs'|'scale'>>(...values: T[]) {
 		let a: T | undefined;
@@ -146,7 +198,7 @@ export const gen = {
 		return a!;
 	},
 
-	denominator<T extends canDenominator>(x: T, maxDen: bigint, eps?: T): bigint {
+	denominator<T extends denominatorOps>(x: T, maxDen: bigint, eps?: T): bigint {
 		const one = x.from(1);
 		x.divmod(one);
 		if (eps && x.lt(eps))
@@ -160,7 +212,7 @@ export const gen = {
 		return k1;
 	},
 
-	commonDenominator<T extends canDenominator & hasop<'scale'>>(numbers: T[], maxDen = 1000n, eps?: T) {
+	commonDenominator<T extends denominatorOps & hasop<'scale'>>(numbers: T[], maxDen = 1000n, eps?: T) {
 		let scale = 1n;
 		for (const n of numbers) {
 			scale *= gen.denominator(n.scale(Number(scale)), maxDen, eps);
@@ -170,7 +222,7 @@ export const gen = {
 		return scale;
 	},
 
-	rationalApprox<T extends canDenominator & hasop<'dup'>>(x: Immutable<T>, maxDen: bigint, eps?: T): [bigint, bigint] {
+	rationalApprox<T extends denominatorOps & hasop<'dup'>>(x: Immutable<T>, maxDen: bigint, eps?: T): [bigint, bigint] {
 //		const den = this.denominator(x.dup(), maxDen, eps);
 //		return [BigInt(x.dup().divmod(x.from(den))), den];
 		const one = x.from(1);
@@ -191,7 +243,7 @@ export const gen = {
 		return [h1, k1];
 	},
 	
-	continuedFractionT<T extends canDenominator & hasop<'dup'|'sign'|'abs'|'add'>>(x: T, maxTerms = 64, eps?: T): (bigint|number)[] {
+	continuedFractionT<T extends denominatorOps & hasop<'dup'|'sign'|'abs'|'add'>>(x: T, maxTerms = 64, eps?: T): (bigint|number)[] {
 		const out: (bigint|number)[] = [];
 		const one = x.from(1);
 
@@ -279,40 +331,45 @@ export const gen = {
 	extent: extentT,
 };
 
-export abstract class Mod<T> {
-	constructor(public v: T) {}
-	abstract getMod() 			: T;
-	abstract dup() 				: this;
-	abstract neg() 				: this;
-	abstract scale(n: number) 	: this;
-	abstract add(b: Mod<T>)		: this;
-	abstract sub(b: Mod<T>)		: this;
-	abstract mul(b: Mod<T>)		: this;
-	abstract div(b: Mod<T>)		: this;
-	abstract recip()	 		: this;
-	abstract from(n: number) 	: this;
-	abstract ipow(n: number)	: this;
-	abstract sign()	 			: number;
-	abstract eq(b: Mod<T>)		: boolean;
-	abstract toString() 		: string;
+//-----------------------------------------------------------------------------
+// Generic modulo wrapper factory
+//-----------------------------------------------------------------------------
+
+export interface Mod<T> {
+	v					: T;
+	getMod() 			: T;
+	fix(p: T)			: this;
+	fixed(p: T)			: this;
+	dup() 				: this;
+	neg() 				: this;
+	scale(n: number) 	: this;
+	add(b: Mod<T>)		: this;
+	sub(b: Mod<T>)		: this;
+	mul(b: Mod<T>)		: this;
+	div(b: Mod<T>)		: this;
+	recip()	 			: this;
+	from(n: number) 	: this;
+	ipow(n: number)		: this;
+	sign()	 			: number;
+	eq(b: Mod<T>)		: boolean;
+	toString() 			: string;
 }
 
 export type ModFactory<T> = (new (v: T) => Mod<T>) & {
 	wrap(p: T): Mod<T>;
-//	_create?(p: T): Mod<T>;
 };
 
-// Generic polynomial-modulo-(r) wrapper factory for base=Polynomial<number>
-export function ModFactory<T extends arithmeticOps<any> & hasop<'sign' | 'abs' | 'dup' | 'from' | 'eq'> & divmodto<any>>(r: T) {
-	class M extends Mod<T> {
+export function ModFactory<T extends arithmeticOps<any> & hasop<'sign' | 'abs' | 'dup' | 'from' | 'eq'> & divmodto<any>>(r: T): ModFactory<T> {
+	class M implements Mod<T> {
 		static wrap(p: T) {
 			p = p.dup();
 			p.divmod(r);
 			return new this(p);
 		}
 		static getMod() 	{ return r; }
-		static _create(p: T){ return new this(p); }
+		//static _create(p: T){ return new this(p); }
 
+		constructor(public v: T) {}
 		getMod() 			{ return r; }
 		fixed(p: T): this	{ return new (this.constructor as any)(p); }
 		fix(p: T): this		{ p.divmod(r); return new (this.constructor as any)(p); }
@@ -325,9 +382,10 @@ export function ModFactory<T extends arithmeticOps<any> & hasop<'sign' | 'abs' |
 		mul(b: M)			{ return this.fix(this.v.mul(b.v)); }
 		div(b: M)			{ return this.mul(b.recip()); }
 		recip() {
-			const { g, x } = gen.extendedGcd(this.v.dup(), r.dup(), r.from(1)); // x * this + y * r = g
-			return this.fix(x.div(g));
-			//throw new Error('Mod.recip: inverse does not exist');
+			//const { g, x } = gen.extendedGcd(this.v, r, r.from(1));
+			//return this.fixed(x.div(g));
+			const t = gen.inverseMod(this.v, r, r.from(1));
+			return this.fixed(t);
 		}
 		from(n: number) { return this.fix(this.v.from(n)); }
 		ipow(n: number): this {
@@ -338,7 +396,7 @@ export function ModFactory<T extends arithmeticOps<any> & hasop<'sign' | 'abs' |
 		// comparisons / sign
 		sign()		{ return this.v.sign(); }
 		eq(b: M)	{ return this.v.eq(b.v); }
-		toString()	{ return this.v.toString(); }
+		toString()	{ return `${this.v} (mod ${r})`; }
 	}
 	return M;
 }

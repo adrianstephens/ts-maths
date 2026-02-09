@@ -2,11 +2,12 @@ import { Operators, arithmeticOps, hasop, isInstance, lazySlice, divmodto } from
 import real from './real';
 import big from './big';
 import gen from './gen';
-import { FractionOptions, fractionString } from "./string";
+import { FractionOptions, fractionString, maybeParentheses } from "./string";
 
 export type rationalOps<T extends arithmeticOps<T>> = arithmeticOps<T> & hasop<'from'|'lt'|'sign'|'abs'|'ipow'> & divmodto<T>;
 export type canMakeRationalOps<T extends arithmeticOps<T>> = arithmeticOps<T> & hasop<'from'|'divmod'|'recip'|'lt'>;
 export type canMakeRational = number|bigint|canMakeRationalOps<any>;
+export type rationalFor<T>	= T extends number ? rational : T extends bigint ? rationalB : T extends rationalOps<any> ? rationalT<T> : never;
 
 export function canMakeRational(x: arithmeticOps<any>): x is canMakeRationalOps<any> {
 	return 'divmod' in x;
@@ -55,6 +56,8 @@ class _rational {
 	isInteger(): boolean	{ return this.den === 1; }
 	is0(): boolean			{ return this.num === 0; }
 	is1(): boolean			{ return this.num === this.den; }
+
+	mag()					{ return Math.abs(this.num) / this.den; }
 
 	toString(opts?: FractionOptions): string { return fractionString(this.num, this.den, opts); }
 	valueOf():	number		{ return this.num / this.den; }
@@ -111,6 +114,7 @@ export type rational = _rational;
 export default rational;
 
 
+
 //-----------------------------------------------------------------------------
 // bigint rationals
 //-----------------------------------------------------------------------------
@@ -122,37 +126,40 @@ class _rationalB {
 			this.num = -this.num;
 		}
 	}
-	from(n: canMakeRational):	rationalB	{ return rationalB.from(n); }
+	from(n: canMakeRational)	{ return rationalB.from(n); }
 
-	dup():		rationalB	{ return rationalB(this.num, this.den); }
-	neg(): 		rationalB	{ return rationalB(-this.num, this.den); }
-	recip():	rationalB	{ return rationalB(this.den, this.num); }
-	abs():	 	rationalB	{ return rationalB(big.abs(this.num), this.den); }
-	frac():		rationalB	{ return rationalB(this.num % this.den, this.den); }
-	floor():	bigint		{ return this.num / this.den; }
-	sign():		number		{ return this.num === 0n ? 0 : this.num > 0n ? 1 : -1; }
+	dup()					{ return rationalB(this.num, this.den); }
+	neg()					{ return rationalB(-this.num, this.den); }
+	recip()					{ return rationalB(this.den, this.num); }
+	abs()					{ return rationalB(big.abs(this.num), this.den); }
+	frac()					{ return rationalB(this.num % this.den, this.den); }
+	floor()					{ return this.num / this.den; }
+	sign()					{ return this.num === 0n ? 0 : this.num > 0n ? 1 : -1; }
 
-	set(b: rationalB):	rationalB	{ this.num = b.num; this.den = b.den; return this; }
-	scale(b: number|bigint):	rationalB	{ return typeof b === 'bigint' ?  rationalB(this.num * b, this.den) : this.mul(rationalB.from(b)); }
-	mul(b: rationalB):	rationalB	{ return rationalB(this.num * b.num, this.den * b.den); }
-	add(b: rationalB):	rationalB	{ return rationalB(this.num * b.den + b.num * this.den, this.den * b.den); }
-	sub(b: rationalB):	rationalB	{ return rationalB(this.num * b.den - b.num * this.den, this.den * b.den); }
-	div(b: rationalB):	rationalB	{ return this.mul(b.recip()); }
-	mod(b: rationalB):	rationalB	{ return this.div(b).frac().mul(b); }
+	set(b: rationalB)		{ this.num = b.num; this.den = b.den; return this; }
+	scale(b: number|bigint)	{ return typeof b === 'bigint' ?  rationalB(this.num * b, this.den) : this.mul(rationalB.from(b)); }
+	mul(b: rationalB)		{ return rationalB(this.num * b.num, this.den * b.den); }
+	add(b: rationalB)		{ return rationalB(this.num * b.den + b.num * this.den, this.den * b.den); }
+	sub(b: rationalB)		{ return rationalB(this.num * b.den - b.num * this.den, this.den * b.den); }
+	div(b: rationalB)		{ return this.mul(b.recip()); }
+	mod(b: rationalB)		{ return this.div(b).frac().mul(b); }
 
-	ipow(b: number):	rationalB	{
+	ipow(b: number)			{
 		return b < 0
 			? rationalB(this.den ** BigInt(-b), this.num ** BigInt(-b))
 			: rationalB(this.num ** BigInt(b), this.den ** BigInt(b));
 	}
-	divmod(b: rationalB):	bigint	{ const q = this.div(b); this.set(q.frac().mul(b)); return q.floor(); }
+	divmod(b: rationalB)	{ const q = this.div(b); this.set(q.frac().mul(b)); return q.floor(); }
 
-	compare(b: rationalB):	number	{ return big.sign(this.num * b.den - b.num * this.den); }
-	lt(b: rationalB):		boolean	{ return this.compare(b) < 0; }
-	eq(b: rationalB):		boolean	{ return this.compare(b) === 0; }
+	compare(b: rationalB)	{ return big.sign(this.num * b.den - b.num * this.den); }
+	lt(b: rationalB)		{ return this.compare(b) < 0; }
+	eq(b: rationalB)		{ return this.compare(b) === 0; }
 
-	toString()			{ return this.den === 1n ? `${this.num}` : `${this.num}/${this.den}`; }
-	valueOf():	number	{ return big.divToReal(this.num, this.den); }
+	isInteger()				{ return this.den === 1n; }
+	mag()					{ return big.divToReal(big.abs(this.num), this.den); }
+
+	toString()				{ return this.den === 1n ? `${this.num}` : `${this.num}/${this.den}`; }
+	valueOf()				{ return big.divToReal(this.num, this.den); }
 }
 
 export const rationalB: ((num: bigint, den?: bigint) => rationalB) & Omit<Operators<rationalB>, 'from'> & {
@@ -210,12 +217,12 @@ export type rationalB = _rationalB;
 
 class _rationalT<T extends rationalOps<T>> {
 	constructor(public num: T, public den: T) {
-		if (this.den.sign() < 0) {
-			this.den = this.den.neg();
-			this.num = this.num.neg();
+		if (den.sign() < 0) {
+			this.den = den.neg();
+			this.num = num.neg();
 		}
 	}
-	from(n: number|bigint|T|rational|rationalB, maxDen?: bigint): rationalT<T> {
+	from(n: canMakeRational, maxDen?: bigint): rationalT<T> {
 		if (typeof n === 'bigint' || (typeof n === 'number' && Number.isInteger(n)))
 			return new _rationalT(this.num.from(n), this.num.from(1));
 
@@ -261,13 +268,18 @@ class _rationalT<T extends rationalOps<T>> {
 	lt(b: rationalT<T>):		boolean	{ return this.compare(b) < 0; }
 	eq(b: rationalT<T>):		boolean	{ return this.compare(b) === 0; }
 
-	toString()	{ return `${this.num} / ${this.den}`; }
+	simplify() {
+		const g = gen.gcd(this.num, this.den);
+		return rationalT(this.num.div(g), this.den.div(g));
+	}
+
+	toString()	{ return `${maybeParentheses(String(this.num))} / ${maybeParentheses(String(this.den))}`; }
 	valueOf()	{ return (this.num.div(this.den)).valueOf(); }
 }
 
 export const rationalT = Object.assign(
-	function<T extends rationalOps<T>>(num: T, den: T) {
-		return new _rationalT(num, den);
+	function<T extends rationalOps<T>>(num: T, den?: T) {
+		return new _rationalT(num, den ?? num.from(1));
 	},
 	{// statics
 //	from<T extends scalarRational<T>>(n: T, maxDen?: bigint): rationalT<T> {

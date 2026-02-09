@@ -401,6 +401,7 @@ export interface matOps<C extends vops<C, any>, R extends string, S = scalarOf<C
 	mul(v: vec<S, R>):				C;
 	mul0(v: vec<S, string>, col: string):	C;
 	matmul<M2 extends vec<ColumnType<R>, any>>(m: M2): mat<C, vecKeys<M2, C>>;
+	div(b: mat<C, R>):				this;
 	trace():						S;
 	characteristic():				PolynomialN<S>;
 	eigenvalues():					complexFor<S>[];
@@ -458,6 +459,13 @@ class matImp<C extends vops<C>, R extends string> {
 			out[k] = this.mul(m[k] as vec<scalarOf<C>, R>);
 		return this.create2(out);
 	}
+	div(b: mat<C, R>) {
+		const res	= tempMatN(this.columns().map(col => col._values)).div(tempMatN(b.columns().map(col => col._values)));
+		if (!res)
+			throw new Error("not invertible");
+		return this.create(...res.c.map(c => this.x.create(...c)));
+	}
+
 	toString(multiline = true)			{
 		if (multiline) {
 			const all = this.columns().map(c => {

@@ -2,7 +2,7 @@
 import { expect, test, assert } from './test';
 import real from '../dist/real';
 import {
-	vec,
+	vec, vops,
 	float2, float3, float4,
 	float2x2, float2x3, float3x3, float3x4, float4x4,
 	mid, normalise, project, reflect, lerp, approx_equal, safeNormalise,
@@ -233,7 +233,7 @@ test('matmul consistency across matmul free and instance', () => {
 });
 
 // ----- Numeric inverse checks added: validate A * A.inverse() == I for several cases
-function checkIdentity<C extends string, R extends string>(m: mat<ColumnType<R>, C>, tol = 1e-9) {
+function checkIdentity<C extends string, R extends vops<R>>(m: mat<R, C>, tol = 1e-9) {
 	const cols = m.columns();
 	const n = cols.length;
 	for (let j = 0; j < n; ++j) {
@@ -252,6 +252,7 @@ test('numeric inverse 2x2', () => {
 		float2(2, 5),
 		float2(3, 7)
 	);
+	checkIdentity(A.div(A));
 	const I = A.matmul(A.inverse());
 	checkIdentity(I);
 });
@@ -262,6 +263,7 @@ test('numeric inverse 3x3', () => {
 		float3(3, 11, 19),
 		float3(5, 13, 23)
 	);
+	checkIdentity(A.div(A));
 	const I = A.matmul(A.inverse());
 	checkIdentity(I);
 });
@@ -273,6 +275,7 @@ test('numeric inverse with pivoting (zero diagonal)', () => {
 		float3(1, 0, 5),
 		float3(2, 3, 6)
 	);
+	checkIdentity(A.div(A));
 	const I = A.matmul(A.inverse());
 	checkIdentity(I);
 });
@@ -283,7 +286,10 @@ test('numeric inverse random 4x4', () => {
 	function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return (seed % 10) - 4; }
 	function rnd4() { return float4(rnd(), rnd(), rnd(), rnd()); }
 
-	const A = float4x4(rnd4(), rnd4(), rnd4(), rnd4());
-	const I = A.matmul(A.inverse());
-	checkIdentity(I, 1e-8);
+	for (let i = 0; i < 10; ++i) {
+		const A = float4x4(rnd4(), rnd4(), rnd4(), rnd4());
+		checkIdentity(A.div(A));
+		const I = A.matmul(A.inverse());
+		checkIdentity(I, 1e-8);
+	}
 });

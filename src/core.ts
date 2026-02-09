@@ -2,11 +2,14 @@
 export type hasProperty<K extends string, S> = { [P in K]: S };
 export type builtinNumber = number | bigint;
 
+export function claim(condition: any): asserts condition {}
+export function claimType<U>(x: any): asserts x is U {}
+
 export function isInstance<T>(x: any, i: (new (...args: any[]) => T) | ((...args: any[]) => T)): x is T {
 	return x instanceof i || x.prototype === i.prototype;
 }
 export function isInstanceMaker<U>(i: (new (...args: any[]) => U) | ((...args: any[]) => U)) {
-	return (x: any): x is U => x instanceof i || x.prototype === i.prototype;
+	return (x: any): x is U => x instanceof i || (x && x.prototype === i.prototype);
 }
 
 export function isType(t: 'object'): (x: any) => x is object;
@@ -108,6 +111,7 @@ export interface ops<C, S=number> {
 	// ring
 	mul(b: C):			C;
 	div(b: C):			C;
+	mod(b: C):			C;
 
 	// scalar
 	from(n: builtinNumber):	C;
@@ -136,7 +140,7 @@ export type Immutable<T> = Omit<T, 'divmod'>;
 
 export type hasop<K extends keyof ops<any>, T = any, S = number> = Pick<ops<T, S>, K>;
 export function hasop<K extends keyof ops<any>>(f: K) {
-	return <T>(x: T): x is (T & hasop<K, T>) => f in (x as any);
+	return <T>(x: T): x is (T & hasop<K, T>) => x && typeof x === 'object' && f in x;
 }
 export function hasop0<K extends keyof ops<any>, T>(f: K, x: T): x is (T & hasop<K, T>) {
 	return f in (x as any);
@@ -144,7 +148,7 @@ export function hasop0<K extends keyof ops<any>, T>(f: K, x: T): x is (T & hasop
 
 export type canop<K extends keyof ops<any>, T = any, S = number> = builtinNumber | Pick<ops<T, S>, K>;
 export function canop<K extends keyof ops<any>>(f: K) {
-	return <T>(x: T): x is (T & canop<K, T>) => f in (x as any);
+	return <T>(x: T): x is (T & canop<K, T>) => typeof x === 'number' || typeof x === 'bigint' || f in (x as any);
 }
 
 export type hasFree<K extends keyof ops<any>> = {[P in K]: AsFreeFunction<ops<any>, K> };
@@ -194,4 +198,71 @@ export function* lazySlice<T>(arr: T[], start?: number, end?: number): Generator
 
 	for (let i = start; i < end; i++)
 		yield arr[i];
+}
+
+export function sequence(length: number, from = 0, step = 1) {
+	return Array.from({ length }, (_, k) => from + k * step);
+}
+
+// Minimal binary heap implementation
+export class Heap<T> {
+	private data: T[] = [];
+	constructor(private compare: (a: T, b: T) => number) {}
+
+	push(item: T) {
+		this.data.push(item);
+		this._siftUp(this.data.length - 1);
+	}
+	pop(): T | undefined {
+		if (this.data.length === 0)
+			return undefined;
+		const _top	= this.data[0];
+		const _last	= this.data.pop()!;
+		if (this.data.length > 0) {
+			this.data[0] = _last;
+			this._siftDown(0);
+		}
+		return _top;
+	}
+	peek(): T | undefined {
+		return this.data[0];
+	}
+	// only efficient if item is near front
+	find(value: T, i = 0): number {
+		if (i >= this.data.length)
+			return -1;
+
+		const comp = this.compare(this.data[i], value);
+		if (comp >= 0)
+			return comp === 0 ? i : -1;
+
+		return this.find(value, 2 * i + 1) || this.find(value, 2 * i + 2);
+	}
+	get length() {
+		return this.data.length;
+	}
+	private _siftUp(i: number) {
+		while (i > 0) {
+			const parent = (i - 1) >> 1;
+			if (this.compare(this.data[i], this.data[parent]) >= 0)
+				break;
+			[this.data[i], this.data[parent]] = [this.data[parent], this.data[i]];
+			i = parent;
+		}
+	}
+	private _siftDown(i: number) {
+		const n = this.data.length;
+		for (;;) {
+			const left	= 2 * i + 1, right = left + 1;
+			let smallest = i;
+			if (left < n && this.compare(this.data[left], this.data[smallest]) < 0)
+				smallest = left;
+			if (right < n && this.compare(this.data[right], this.data[smallest]) < 0)
+				smallest = right;
+			if (smallest === i)
+				break;
+			[this.data[i], this.data[smallest]] = [this.data[smallest], this.data[i]];
+			i = smallest;
+		}
+	}
 }

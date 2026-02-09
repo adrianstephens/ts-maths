@@ -56,11 +56,6 @@
 			"require": "./dist/linear.js",
 			"import": "./esm/linear.js"
 		},
-		"./mvpolynomial": {
-			"types": "./dist/mvpolynomial.d.ts",
-			"require": "./dist/mvpolynomial.js",
-			"import": "./esm/mvpolynomial.js"
-		},
 		"./gen": {
 			"types": "./dist/gen.d.ts",
 			"require": "./dist/gen.js",

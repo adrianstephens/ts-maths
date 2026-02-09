@@ -1,18 +1,17 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { expect, test, assert, verify, approxArray, makeApproxArray, sequence } from './test';
+import { test, assert } from './test';
 import { super2 } from "../dist/core";
 import real from "../dist/real";
 import gen from "../dist/gen";
 import rational from '../src/rational';
 import { Matrix } from '../src/linear';
-import { Polynomial, PolynomialN, PolyTypes, Factor, Extension } from '../src/polynomial';
-import { MaybeExtension, _Factor, FactorExt, factorType, resultant, discriminant, interpolate, vietasFormulas, squareFreeFactorization, factorOverK, factorOverK_Q, factorOverK_I, PolyModFactory,
+import { Polynomial, PolynomialN, polyType, Factor, Extension, WithMultiplicity, squareFreeFactorization  } from '../src/polynomial';
+import { MaybeExtension, FactorExt, factorType, resultant, discriminant, interpolate, vietasFormulas, factorOverK, factorOverK_Q, factorOverK_I, PolyModFactory,
 	matrixMinimalPolynomial,factorOverQ
  } from '../src/factors';
 
-function reduceMod<T>(p: Polynomial<Polynomial<T>>, R: Polynomial<T>) {
+function reduceMod<T extends factorType>(p: Polynomial<Polynomial<T>>, R: Polynomial<T>) {
 	const Mod = PolyModFactory(R);
 	return p.map(c => Mod.wrap(c).v);
 }
@@ -27,10 +26,10 @@ function maybeExtToString<T>(f: MaybeExtension<T>) {
 		: f.toString('y');
 }
 
-function unfactor<T extends PolyTypes>(factors: Factor<T>[], one: T) {
+function unfactor<T extends polyType>(factors: Factor<T>[], one: T) {
 	return factors.reduce((a, b) => a.mul(b.factor.ipow(b.multiplicity)), Polynomial([one]));
 }
-function totalfactors<T extends PolyTypes>(factors: Factor<T>[]) {
+function totalfactors<T extends polyType>(factors: Factor<T>[]) {
 	return factors.reduce((a, b) => a + b.multiplicity, 0);
 }
 
@@ -129,7 +128,7 @@ test('discriminant', () => {
 
 test('interpolateN', () => {
 	// Avoid calling interpolate implementation here; construct expected polynomial directly
-	const P = Polynomial([1, 2]); // 1 + 2x, so P(0)=1, P(1)=3
+	const P = Polynomial<number>([1, 2]); // 1 + 2x, so P(0)=1, P(1)=3
 	assert(P.evaluate(0) === 1 && P.evaluate(1) === 3, 'interpolateN produced wrong values');
 });
 
@@ -155,7 +154,7 @@ test('squareFree', () => {
 	}
 });
 
-function PolynomialOf<T extends PolyTypes>(v: string, coeffs: T[]) {
+function PolynomialOf<T extends polyType>(v: string, coeffs: T[]) {
 	const p = Polynomial(coeffs);
 	return Object.assign(p, {
 		toString() { return super2(p, 'toString', v); }
@@ -165,7 +164,7 @@ function PolynomialOf<T extends PolyTypes>(v: string, coeffs: T[]) {
 test('convertExtensionFactor', () => {
 	// Linear extension: p(zeta) = zeta - r
 	const r = 3;
-	const alphaLinear = Polynomial([2, 1]); // 2 + 1*zeta
+	const alphaLinear = Polynomial<number>([2, 1]); // 2 + 1*zeta
 	const polyLinear = Polynomial([-r, 1]); // zeta - r
 	// Substitute zeta = r
 	const polyInKxLinear = alphaLinear.evaluate(r);
@@ -307,8 +306,8 @@ test('factorKQ', () => {
 		const factors = factorOverK_I(S, R);
 		printFactors(factors);
 
-		const poly	= factors.filter(p => !('alpha' in p.factor)) as _Factor<Polynomial<Polynomial<number>>>[];
-		const ext	= factors.filter(p => 'alpha' in p.factor) as _Factor<Extension<number>>[];
+		const poly	= factors.filter(p => !('alpha' in p.factor)) as WithMultiplicity<Polynomial<Polynomial<number>>>[];
+		const ext	= factors.filter(p => 'alpha' in p.factor) as WithMultiplicity<Extension<number>>[];
 
 		// Always multiply direct factors, and for extension factors, multiply their minimal polynomials (poly) as irreducible factors in K[x]
 		let prod = unfactor(poly, Polynomial([1]));
@@ -356,8 +355,8 @@ test('discriminant_cubic_repeated', () => {
 
 // Test resultant: coprime polynomials
 test('resultant_coprime', () => {
-	const p = Polynomial([1, 1, 1]); // x^2 + x + 1
-	const q = Polynomial([-1, 1]);   // x - 1
+	const p = Polynomial<number>([1, 1, 1]); // x^2 + x + 1
+	const q = Polynomial<number>([-1, 1]);   // x - 1
 	const r = resultant(p, q);
 	console.log('resultant(x² + x + 1, x - 1):', r);
 	assert(r !== 0, 'resultant of coprime polynomials should be nonzero');

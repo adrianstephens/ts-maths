@@ -3,8 +3,9 @@
 import { hasop, arithmeticOps } from "./core";
 import real from "./real";
 import gen from "./gen";
+import { maybeParentheses } from "./string";
 
-export type complexOps<T>	= arithmeticOps<T> & hasop<'abs'|'sign'|'sqrt'|'valueOf', T>;
+export type complexOps<T>	= arithmeticOps<T> & hasop<'sign'|'sqrt'|'valueOf', T>;
 export type canMakeComplex	= number | complexOps<any>;
 export type complexFor<T>	= T extends number ? complex : T extends complexOps<any> ? complexT<T> : never;
 
@@ -26,8 +27,9 @@ class _complex {
 	add(b: complex): complex	{ return complex(this.r + b.r, this.i + b.i); }
 	sub(b: complex): complex	{ return complex(this.r - b.r, this.i - b.i); }
 	div(b: complex): complex	{ return this.mul(b.conj()).scale(1 / b.magSq()); }
-	npow(b: number): complex	{ return complex.fromPolar(Math.pow(this.mag(), b), this.arg() * b); }
-	rpow(n: number, d: number): complex	{ return this.npow(n / d); }
+	ipow(n: number)				{ return gen.ipow(this, n); }
+	rpow(n: number, d: number)	{ return d === 1 ? gen.ipow(this, n) : this.npow(n / d); }
+	npow(b: number): complex	{ return Number.isInteger(b) ? this.ipow(b) : complex.fromPolar(Math.pow(this.mag(), b), this.arg() * b); }
 	pow(b: complex): complex	{
 		if (b.i === 0)
 			return this.npow(b.r);
@@ -43,7 +45,7 @@ class _complex {
 	approx(b: complex, eps = 1e-8):	boolean		{ return real.approx(this.r, b.r, eps) && real.approx(this.i, b.i, eps); }
 
 	sqrt()	{
-		const m = this.abs();
+		const m = this.mag();
 		return complex(Math.sqrt(0.5 * (m + this.r)), Math.sqrt(0.5 * (m - this.r)));
 	}
 	
@@ -135,20 +137,28 @@ class _complexT<T extends complexOps<T>> {
 		return complexT(m.add(this.r).scale(0.5).sqrt(), m.sub(this.r).scale(0.5).sqrt());
 	}
 
-	npow(n: number)		{
-		if (!hasop('npow')(this.r))
-			throw new Error('no npow');
-		return complexT.fromPolar((this.mag() as any).npow(n), this.arg() * n);
+	ipow(n: number) {
+		return gen.ipow(this, n);
 	}
 	rpow(n: number, d: number) {
+		if (d === 1)
+			return gen.ipow(this, n);
 		if (n === 1 && d === 2)
 			return this.sqrt();
 		if (!hasop('rpow')(this.r))
 			throw new Error('no rpow');
 		return complexT.fromPolar((this.mag() as any).rpow(n, d), this.arg() * n / d);
 	}
+	npow(n: number)		{
+		if (!hasop('npow')(this.r))
+			throw new Error('no npow');
+		return complexT.fromPolar((this.mag() as any).npow(n), this.arg() * n);
+	}
 
-	toString()	{ return `${this.r} ${this.i.sign() >= 0 ? '+' : '-'} ${this.i.abs()}i`; }
+	toString()	{ 
+		const sign = this.i.sign();
+		return sign === 0 ? this.r.toString() : `${this.r} ${sign >= 0 ? '+' : '-'} ${maybeParentheses(String(sign ? this.i.neg() : this.i))}i`;
+	}
 	[Symbol.for("debug.description")]() { return `${this.r} + ${this.i} i`; }
 }
 

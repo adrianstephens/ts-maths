@@ -1,7 +1,6 @@
 import { hasop, canop, builtinNumber } from './core';
-import gen from './gen';
-import complex, { complexT, complexOps, complexFor } from './complex';
 import { verticalArray, verticalStyles } from './string';
+import complex, { complexT, complexOps, complexFor } from './complex';
 
 //-----------------------------------------------------------------------------
 // Vector/Matrix helpers
@@ -14,7 +13,7 @@ export interface Matrix<T extends canop<'mul'|'add'>> {
 
 	dup()				: Matrix<T>;
 	from(b: T|number)	: Matrix<T>;
-	from<U extends hasop<'mul'|'add'|'from'>>(this: Matrix<U>, b: number) : Matrix<T>;
+	from<U extends T & canop<'from'>>(this: Matrix<U>, b: number) : Matrix<T>;
 	scale(b: T|number)	: Matrix<T>;
 	add(b: Matrix<T>)	: Matrix<T>;
 	mul(b: Matrix<T>)	: Matrix<T>;
@@ -78,7 +77,7 @@ class _tempMatN {
 		coeffs.push(B.trace() / -n);
 		return coeffs.reverse();
 	}
-	eigenvalues()			{
+	eigenvalues() : complex[] {
 		const	tol		= 1e-12;
 		const	maxIter	= Math.max(1000, 100 * this.cols);
 		const	eigs: complex[] = [];
@@ -159,7 +158,7 @@ class _tempMatN {
 		const n = this.cols;
 		if (n === 0)
 			return [];
-		const { perm, rank } = LUDecomposeBareiss(this.c, 3);
+		const { perm, rank } = LUDecomposeBareissN(this.c, 3);
 		if (rank === n)
 			return [];
 
@@ -176,20 +175,21 @@ class _tempMatN {
 		return new _matN(nullspace);
 	}
 	det() {
-		const { swaps, rank } = LUDecomposeBareiss(this.c);
+		const { swaps, rank } = LUDecomposeBareissN(this.c);
 		return rank < this.cols ? 0 : (swaps & 1 ? -this.c[rank - 1][rank - 1] : this.c[rank - 1][rank - 1]);
 	}
 	inverse() {
-		const { perm, swaps } = LUDecomposeBareiss(this.c);
-		const inv	= LUSolveBareissMulti(this.c, Matrix.identity(this.cols, 1).fillHoles(0).c, swaps ? perm : undefined);
-		if (inv)
-			return new _matN(inv);
+		const { perm, rank, swaps } = LUDecomposeBareissN(this.c);
+		const inv	= this.c.map((_,i) => LUSolveBareissTransposeN(this.c, basisVec(this.rows, i, 0, 1)), rank);
+		if (inv.every(i => !!i))
+			return new _matN(swaps ? inv.map(c => permute(c, invertPerm(perm))) : inv);
 	}
 	div(b: _tempMatN) {
-		const { perm, swaps } = LUDecomposeBareiss(b.c);
-		const sol	= LUSolveBareissMulti(b.c, this.c, swaps ? perm : undefined);
-		if (sol)
-			return new _matN(sol);
+		const { perm, rank, swaps } = LUDecomposeBareissN(b.c);
+		const sol	= this.c.map(c => LUSolveBareissTransposeN(b.c, c), rank);
+		if (sol.every(i => !!i))
+			//return new _matN(swaps ? permute(sol, invertPerm(perm)) : sol);
+			return new _matN(swaps ? sol.map(c => permute(c, invertPerm(perm))) : sol);
 	}
 
 	toString(multiline = true) {
@@ -240,7 +240,7 @@ class _matN extends _tempMatN {
 		coeffs.push(B.trace() / -n);
 		return coeffs.reverse();
 	}
-	eigenvalues()			{ return this.dupTemp().eigenvalues(); }
+	eigenvalues() : complex[]	{ return this.dupTemp().eigenvalues(); }
 	eigenvector(e: number)	{ return this.dupTemp().eigenvector(e); }
 	nullspace()				{ return this.dupTemp().nullspace(); }
 	det()					{ return this.dupTemp().det(); }
@@ -285,7 +285,7 @@ class _tempMatT<T extends hasop<'mul'|'add'>> {
 		coeffs.push(B.trace().scale(-1 / n));
 		return coeffs.reverse();
 	}
-	eigenvalues<U extends complexOps<U> & hasop<'recip'|'lt'>>(this: _tempMatT<U>)	{
+	eigenvalues<U extends complexOps<U> & hasop<'abs'|'recip'|'lt'>>(this: _tempMatT<U>) : complexT<U>[] {
 		const 	tol		= 1e-12;
 		const	maxIter	= Math.max(1000, 100 * this.cols);
 		const	eigs: complexT<U>[] = [];
@@ -389,16 +389,19 @@ class _tempMatT<T extends hasop<'mul'|'add'>> {
 	}
 	inverse<U extends bareissOps<U> & hasop<'from', U>>(this: _tempMatT<U>) {
 		const t		= this.c[0][0];
-		const { perm, swaps } = LUDecomposeBareissT(this.c);
-		const inv	= LUSolveBareissMultiT(this.c, Matrix.identity(this.cols, t.from(1)).fillHoles(t.from(0)).c, swaps ? perm : undefined);
+		const zero	= t.from(0);
+		const one	= t.from(1);
+		const { perm, rank, swaps } = LUDecomposeBareissT(this.c);
+		const inv	= this.c.map((_,i) => LUSolveBareissTransposeT(this.c, basisVec(this.rows, i, zero, one))!, rank);
 		if (inv)
-			return new _matT(inv);
+			return new _matT(swaps ? inv.map(c => permute(c, invertPerm(perm))) : inv);
 	}
 	div<U extends bareissOps<U> & hasop<'from'>>(this: _tempMatT<U>, b: _tempMatT<U>) {
-		const { perm, swaps } = LUDecomposeBareissT(b.c);
-		const sol	= LUSolveBareissMultiT(b.c, this.c, swaps ? perm : undefined);
+		const { perm, rank, swaps } = LUDecomposeBareissT(b.c);
+		const sol	= this.c.map(c => LUSolveBareissTransposeT(b.c, c), rank);
+		if (sol.every(i => !!i))
 		if (sol)
-			return new _matT(sol);
+			return new _matT(swaps ? sol.map(c => permute(c, invertPerm(perm))) : sol);
 	}
 
 	toString(multiline = true) {
@@ -466,28 +469,26 @@ class _matT<T extends hasop<'mul'|'add'>> extends _tempMatT<T> {
 	}
 
 
-	eigenvalues<U extends complexOps<U> & hasop<'recip'|'lt'>>(this: _matT<U>)	{ return this.dupTemp().eigenvalues(); }
-	eigenVector<U extends bareissOps<U> & hasop<'from'>>(this: _matT<U>, e: U)	{ return this.dupTemp().eigenvector(e); }
-	nullspace<U extends bareissOps<U> & hasop<'from', U>>(this: _matT<U>)		{ return this.dupTemp().nullspace(); }
-	det<U extends bareissOps<U> & hasop<'from', U>>(this: _matT<U>)				{ return this.dupTemp().det(); }
-	inverse<U extends bareissOps<U> & hasop<'from', U>>(this: _matT<U>)			{ return this.dupTemp().inverse(); }
-	div<U extends bareissOps<U> & hasop<'from', U>>(this: _matT<U>, b: _matT<U>){ return this.dupTemp().div(b.dupTemp()); }
-	isZero<U extends hasop<'mul'|'add'|'sign'>>(this: _matT<U>)					{ return this.c.every(c => c.every(v => !v.sign())); }
+	eigenvalues<U extends complexOps<U> & hasop<'abs'|'recip'|'lt'>>(this: _matT<U>)	{ return this.dupTemp().eigenvalues(); }
+	eigenVector<U extends bareissOps<U> & hasop<'from'>>(this: _matT<U>, e: U)			{ return this.dupTemp().eigenvector(e); }
+	nullspace<U extends bareissOps<U> & hasop<'from', U>>(this: _matT<U>)				{ return this.dupTemp().nullspace(); }
+	det<U extends bareissOps<U> & hasop<'from', U>>(this: _matT<U>)						{ return this.dupTemp().det(); }
+	inverse<U extends bareissOps<U> & hasop<'from', U>>(this: _matT<U>)					{ return this.dupTemp().inverse(); }
+	div<U extends bareissOps<U> & hasop<'from', U>>(this: _matT<U>, b: _matT<U>)		{ return this.dupTemp().div(b.dupTemp()); }
+	isZero<U extends hasop<'mul'|'add'|'sign'>>(this: _matT<U>)							{ return this.c.every(c => c.every(v => !v.sign())); }
 }
 
 export const Matrix = Object.assign(
 	function (c: any[][]) {
 		return typeof c[0][0] === 'number' ? new _matN(c) : new _matT(c);
-	},
-	{
-		identity(n: number, one: any) {
-			return Matrix(Array.from({ length: n }, (_, i) => { const col = Array(n); col[i] = one; return col; }));
-		}
+	}, {//statics
+	identity(n: number, one: any) {
+		return Matrix(Array.from({ length: n }, (_, i) => { const col = Array(n); col[i] = one; return col; }));
 	}
-) as {
+}) as {
 	<T extends canop<'mul' | 'add'>>(c: T[][]): Matrix<T>;
-	identity(n: number, one: number): Matrix<number>;
-	identity<T extends hasop<'mul' | 'add'>>(n: number, one: T): Matrix<T>;
+	//identity(n: number, one: number): Matrix<number>;
+	identity<T extends canop<'mul' | 'add'>>(n: number, one: T): Matrix<T>;
 };
 
 export function transpose<T>(A: T[][]): T[][] {
@@ -514,6 +515,12 @@ export function makeMat<T>(width: number, height: number, value: T) {
 	return Array.from({length: height}, () => Array.from({length: width}, () => value));
 }
 
+export function fillHoles<T>(A: T[][], n: number, t: T) {
+	for (const c of A)
+		for (let i = 0; i < n; i++)
+			c[i] ??= t;
+	return A;
+}
 export function copyFillHolesVec<T>(v: T[], n: number, t: T) {
 	return Array.from({length: n}, (_, i) => v[i] ?? t);
 }
@@ -522,12 +529,7 @@ export function copyFillHolesVec<T>(v: T[], n: number, t: T) {
 // unexported (internal) helpers
 //-----------------------------------------------------------------------------
 
-function fillHoles<T>(A: T[][], n: number, t: T) {
-	for (const c of A)
-		for (let i = 0; i < n; i++)
-			c[i] ??= t;
-	return A;
-}
+
 /*
 function negVecN<T extends builtinNumber>(A: T[]): T[] {
 	return A.map(a => -a) as T[];
@@ -589,12 +591,12 @@ function norm2T<T extends hasop<'add'|'mul', T>>(A: T[]): T {
 
 // compute T^-1 M T
 export function similarityTransform0(M: Matrix<number>, T: Matrix<number>, Tinv: Matrix<number>, Tperm: number[], Trank: number): Matrix<number> {
-	return Matrix(T.c.map(i => LUSolveBareiss(Tinv.c, permute(M.mulVec(i), Tperm), Trank) ?? makeVec(T.c.length, 0)));
+	return Matrix(T.c.map(i => LUSolveBareissN(Tinv.c, permute(M.mulVec(i), Tperm), Trank) ?? makeVec(T.c.length, 0)));
 }
 
 export function similarityTransform(M: Matrix<number>, T: Matrix<number>): Matrix<number> {
 	const Tinv				= T.dup();
-	const { perm, rank }	= LUDecomposeBareiss(Tinv.c);
+	const { perm, rank }	= LUDecomposeBareissN(Tinv.c);
 	return similarityTransform0(M, T, Tinv, perm, rank);
 }
 
@@ -603,7 +605,13 @@ export function similarityTransform(M: Matrix<number>, T: Matrix<number>): Matri
 // Returns Q (array of number[]) and R (numeric m x m upper-triangular)
 //-----------------------------------------------------------------------------
 
-export function QRN(cols: number[][], n = cols.length, m = cols[0]?.length ?? 0) {
+type QRops<T> = hasop<'add'|'sub'|'mul'|'sqrt'|'sign'|'recip', T>;
+
+interface QRresult<T> {
+	Q:	T[][],
+	R:	T[][];
+}
+export function QRN(cols: number[][], n = cols.length, m = cols[0]?.length ?? 0) : QRresult<number> {
 	const Q: number[][] = [];
 	const R = cols.map(() => Array(m).fill(0));
 
@@ -623,9 +631,9 @@ export function QRN(cols: number[][], n = cols.length, m = cols[0]?.length ?? 0)
 	return { Q, R };
 }
 
-export function QRT<T extends hasop<'add'|'sub'|'mul'|'sqrt'|'sign'|'recip', T>>(cols: T[][], n = cols.length, m = cols[0]?.length ?? 0) {
+export function QRT<T extends QRops<T>>(cols: T[][], n = cols.length, m = cols[0]?.length ?? 0) : QRresult<T> {
 	const Q: T[][] = [];
-	const R = cols.map(() => Array(m).fill(0));
+	const R = cols.map(() => Array(m));
 
 	for (let j = 0; j < n; ++j) {
 		const v = cols[j].slice();
@@ -643,15 +651,12 @@ export function QRT<T extends hasop<'add'|'sub'|'mul'|'sqrt'|'sign'|'recip', T>>
 	return { Q, R };
 }
 
-export function QR<T extends number|hasop<'add'|'sub'|'mul'|'sqrt'|'sign'|'recip', T>>(cols: T[][], n = cols.length, m = cols[0]?.length ?? 0) {
-	return typeof cols[0][0] === 'number'
-		? QRN(cols as any, n, m) as any
-		: QRT(cols as any, n, m) as any;
+export function QR<T extends number|QRops<any>>(cols: T[][], n = cols.length, m = cols[0]?.length ?? 0) {
+	return (typeof cols[0][0] === 'number'
+		? QRN(cols as any, n, m)
+		: QRT(cols as any, n, m)
+	) as QRresult<T>;
 }
-
-//-----------------------------------------------------------------------------
-// QR factorisation: householder
-//-----------------------------------------------------------------------------
 
 export function QRHouseholder(cols: number[][]) {
 	const n = cols.length;
@@ -709,7 +714,7 @@ export function computeMinimalPolynomial<T extends bareissType>(nextVector: () =
 			A.push(v);
 
 		} else if (typeof v[0] === 'number') {
-			const dep = LUBareissIncremental(A as number[][], v as number[], rperm);
+			const dep = LUBareissIncrementalN(A as number[][], v as number[], rperm);
 			if (dep)
 				return LUbackSubstituteN(A as number[][], n, dep).slice(0, n) as T[];
 
@@ -728,8 +733,14 @@ export function computeMinimalPolynomial<T extends bareissType>(nextVector: () =
 // LU Decomposition and Solvers
 //-----------------------------------------------------------------------------
 
-export type bareissOps<T> = hasop<'neg'|'add'|'sub'|'mul'|'div'|'recip'|'sign', T>;
-export type bareissType = number | bareissOps<any>;
+export type bareissOps<T>	= hasop<'neg'|'add'|'sub'|'mul'|'div'|'sign', T>;
+export type bareissType		= number | bareissOps<any>;
+export interface bareissResult {
+	swaps: number;
+    rank: number;
+    perm: number[];
+    rperm: number[];
+}
 
 function invertPerm(perm: number[]) {
 	const inv: number[] = [];
@@ -738,8 +749,14 @@ function invertPerm(perm: number[]) {
 	return inv;
 }
 
-export function permute<T>(array: T[], perm: number[]) {
-	return perm.map(i => array[i]);
+export function permute<T>(array: T[], perm: number[], fill?: T): T[] {
+	return perm.map(i => array[i] ?? fill!);
+}
+
+export function invpermute<T>(array: T[], perm: number[], fill?: T): T[] {
+	const res = Array<T>(array.length);
+	perm.forEach((p, i) => res[p] = array[i] ?? fill!);
+	return res;	
 }
 
 function LUbackSubstituteN(A: number[][], rank: number, col: number[]): number[] {
@@ -764,7 +781,7 @@ function LUbackSubstituteT<T extends bareissOps<T>>(A: T[][], rank: number, col:
 	return col;
 }
 
-export function LUDecomposeBareiss(A: number[][], pivot = 1) {
+export function LUDecomposeBareissN(A: number[][], pivot = 1): bareissResult {
 	const	m		= A.length;
 	const	n		= A[0].length;
 	const	cperm	= Array.from({length: m}, (_,i) => i);
@@ -815,7 +832,7 @@ export function LUDecomposeBareiss(A: number[][], pivot = 1) {
 	return { swaps, rank, perm: cperm, rperm };
 }
 
-export function LUDecomposeBareissT<T extends bareissOps<T>>(A: T[][], pivot = 1) {
+export function LUDecomposeBareissT<T extends bareissOps<T>>(A: T[][], pivot = 1): bareissResult {
 	const	m		= A.length;
 	const	n		= A[0].length;
 	const	cperm	= Array.from({length: m}, (_,i) => i);
@@ -868,8 +885,14 @@ export function LUDecomposeBareissT<T extends bareissOps<T>>(A: T[][], pivot = 1
 	return { swaps, rank, perm: cperm, rperm };
 }
 
+export function LUDecomposeBareiss<T extends bareissType>(A: T[][], pivot = 1) {
+	return typeof A[0][0] === 'number'
+		? LUDecomposeBareissN(A as number[][], pivot)
+		: LUDecomposeBareissT(A as bareissOps<any>[][], pivot);
+}
 
-export function LUBareissIncremental(A: number[][], v: number[], rperm: number[]): number[] | undefined {
+
+export function LUBareissIncrementalN(A: number[][], v: number[], rperm: number[]): number[] | undefined {
 	const	n	= A.length;
 	const	m	= v.length;
 	for (let i = rperm.length; i < m; i++)
@@ -954,24 +977,28 @@ export function LUBareissIncrementalT<T extends bareissOps<T>>(A: T[][], v: T[],
 	A.push(v);
 }
 
+export function LUBareissIncremental<T extends bareissType>(A: T[][], v: T[], rperm: number[]): T[] | undefined {
+	return (typeof A[0][0] === 'number'
+		? LUBareissIncrementalN(A as number[][], v as number[], rperm)
+		: LUBareissIncrementalT(A as bareissOps<any>[][], v as bareissOps<any>[], rperm)
+	) as T[];
+}
 
-export function LUSolveBareiss(A: number[][], X: number[], rank?: number) {
+export function LUSolveBareissN(A: number[][], x: number[], rank?: number) {
 	const m		= A.length;
 	const n		= A[0].length;
-	const Y		= Array<number>(n);
+	const y		= Array<number>(n);
 
 	rank	??= Math.min(m, n);
 	if (rank > 0) {
-		const inv = Array.from({ length: rank }, (_, k) => 1 / A[k][k]);
-
 		// Forward: solve L * Y = B  (lower-triangular)
-		Y[0] = X[0] * inv[0];
+		y[0] = x[0] / A[0][0];
 		for (let i = 1; i < rank; ++i) {
 			const	Ai	= A[i];
-			let		s	= Ai[0] * Y[0];
+			let		s	= Ai[0] * y[0];
 			for (let k = 1; k < i; ++k)
-				s += Ai[k] * Y[k] * inv[k - 1];
-			Y[i] = (X[i] - s) * A[i - 1][i - 1] / Ai[i];
+				s += Ai[k] * y[k] / A[k - 1][k - 1];
+			y[i] = (x[i] - s) * A[i - 1][i - 1] / Ai[i];
 		}
 
 		// For overdetermined systems, check consistency
@@ -980,8 +1007,8 @@ export function LUSolveBareiss(A: number[][], X: number[], rank?: number) {
 				const	Ai	= A[i];
 				let		s	= 0;
 				for (let k = 0; k < rank; ++k)
-					s += Ai[k] * Y[k];
-				if (Math.abs(X[i] - s) > 1e-10)
+					s += Ai[k] * y[k];
+				if (Math.abs(x[i] - s) > 1e-10)
 					return undefined;
 			}
 		}
@@ -991,44 +1018,42 @@ export function LUSolveBareiss(A: number[][], X: number[], rank?: number) {
 			const	Ai	= A[i];
 			let		s	= 0;
 			for (let k = i + 1; k < rank; ++k)
-				s += Ai[k] * Y[k];
-			Y[i] -= s * inv[i];
+				s += Ai[k] * y[k];
+			y[i] -= s / A[i][i];
 		}
 	}
 
 	for (let i = rank; i < n; ++i)
-		Y[i] = 0;
-	return Y;
+		y[i] = 0;
+	return y;
 }
 
-export function LUSolveBareissT<T extends bareissOps<T>>(A: T[][], X: T[], rank?: number) {
+export function LUSolveBareissT<T extends bareissOps<T>>(A: T[][], x: T[], rank?: number) {
 	const m		= A.length;
 	const n		= A[0].length;
-	const zero	= X[0].sub(X[0]);
-	const Y		= Array<T>(n);
+	const zero	= x[0].sub(x[0]);
+	const y		= Array<T>(n);
 
 	rank	??= Math.min(m, n);
 	if (rank > 0) {
-		const inv	= Array.from({ length: rank }, (_, k) => A[k][k].recip());
-
 		// Forward: solve L * Y = B  (lower-triangular)
-		Y[0] = X[0].mul(inv[0]);
+		y[0] = x[0].div(A[0][0]);
 		for (let i = 1; i < rank; ++i) {
 			const	Ai	= A[i];
-			let		s	= Ai[0].mul(Y[0]);
+			let		s	= Ai[0].mul(y[0]);
 			for (let k = 1; k < i; ++k)
-				s = s.add(Ai[k].mul(Y[k]).mul(inv[k - 1]));
-			Y[i] = X[i].sub(s).mul(A[i - 1][i - 1]).div(Ai[i]);
+				s = s.add(Ai[k].mul(y[k]).div(A[k - 1][k - 1]));
+			y[i] = x[i].sub(s).mul(A[i - 1][i - 1]).div(Ai[i]);
 		}
 
 		// For overdetermined systems, check consistency
 		if (rank < m) {
 			for (let i = rank; i < m; ++i) {
 				const Ai = A[i];
-				let s = Ai[0].mul(Y[0]);
+				let s = Ai[0].mul(y[0]);
 				for (let k = 1; k < rank; ++k)
-					s = s.add(Ai[k].mul(Y[k]));
-				if (X[i].sub(s).sign() !== 0)
+					s = s.add(Ai[k].mul(y[k]));
+				if (x[i].sub(s).sign() !== 0)
 					return undefined;
 			}
 		}
@@ -1036,159 +1061,49 @@ export function LUSolveBareissT<T extends bareissOps<T>>(A: T[][], X: T[], rank?
 		// Backward: solve U * X = Y  (upper-triangular)
 		for (let i = rank - 2; i >= 0; --i) {
 			const	Ai	= A[i];
-			let		s	= Ai[i + 1].mul(Y[i + 1]);
+			let		s	= Ai[i + 1].mul(y[i + 1]);
 			for (let k = i + 2; k < rank; ++k)
-				s = s.add(Ai[k].mul(Y[k]));
-			Y[i] = Y[i].sub(s.mul(inv[i]));
+				s = s.add(Ai[k].mul(y[k]));
+			y[i] = y[i].sub(s.div(A[i][i]));
 		}
 	}
 
 	for (let i = rank; i < n; ++i)
-		Y[i] = zero;
-	return Y;
+		y[i] = zero;
+	return y;
 }
 
-//A: LU factorisation, X: transposed
-export function LUSolveBareissMulti(A: number[][], X: number[][], perm?: number[]) {
-	const m		= A.length;
-	const n		= A[0].length;
-	const R		= X.length;
-	const rank	= perm ? perm.length : Math.min(m, n);
-	const inv	= Array.from({ length: rank }, (_, k) => 1 / A[k][k]);
-	const Y		= Array.from({ length: n }, () => Array<number>(R));
-
-	// Forward: solve L * Y = B  (lower-triangular)
-	for (let r = 0; r < R; ++r)
-		Y[0][r] = X[0][r] * inv[0];
-	for (let i = 1; i < rank; ++i) {
-		const Ai	= A[i];
-		const rAii	= A[i - 1][i - 1] / Ai[i];
-		for (let r = 0; r < R; ++r) {
-			let s = Ai[0] * Y[0][r];
-			for (let k = 1; k < i; ++k)
-				s += Ai[k] * Y[k][r] * inv[k - 1];
-			Y[i][r] = (X[i][r] - s) * rAii;
-		}
-	}
-
-	// For overdetermined systems, check consistency
-	if (m > n) {
-		for (let i = rank; i < m; ++i) {
-			const Ai = A[i];
-			for (let r = 0; r < R; ++r) {
-				let s = 0;
-				for (let k = 0; k < rank; ++k)
-					s += Ai[k] * Y[k][r];
-				if (Math.abs(Y[i][r] - s) > 1e-10)
-					return undefined;
-			}
-		}
-	}
-
-	// Backward: solve U * X = Y  (upper-triangular)
-	for (let i = rank - 2; i >= 0; --i) {
-		const Ai	= A[i];
-		const rAii	= inv[i];
-		for (let r = 0; r < R; ++r) {
-			let s = 0;
-			for (let k = i + 1; k < rank; ++k)
-				s += Ai[k] * Y[k][r];
-			Y[i][r] -= s * rAii;
-		}
-	}
-
-	if (perm) {
-		const invperm = invertPerm(perm);
-		return Array.from({ length: n }, (_, i) => {
-			const pi = invperm[i];
-			return pi === undefined ? makeVec(R, 0) : Array.from({ length: R }, (_, r) => Y[pi][r]);
-		});
-	}
-	return Y;
+export function LUSolveBareiss<T extends bareissType>(A: T[][], x: T[], rank?: number) {
+	return (typeof A[0][0] === 'number'
+		? LUSolveBareissN(A as number[][], x as number[], rank)
+		: LUSolveBareissT(A as bareissOps<any>[][], x as bareissOps<any>[], rank)
+	) as T[];
 }
 
-export function LUSolveBareissMultiT<T extends bareissOps<T>>(A: T[][], X: T[][], perm?: number[]) {
-	const m		= A.length;
-	const n		= A[0].length;
-	const R		= X.length;
-	const rank	= perm ? perm.length : Math.min(m, n);
-	const inv	= Array.from({ length: rank }, (_, k) => A[k][k].recip());
-	const Y		= Array.from({ length: n }, () => Array<T>(R));
-
-	// Forward: solve L * Y = B  (lower-triangular)
-	for (let r = 0; r < R; ++r)
-		Y[0][r] = X[0][r].mul(inv[0]);
-	for (let i = 1; i < rank; ++i) {
-		const Ai	= A[i];
-		const rAii	= A[i - 1][i - 1].div(Ai[i]);
-		for (let r = 0; r < R; ++r) {
-			let s = Ai[0].mul(Y[0][r]);
-			for (let k = 1; k < i; ++k)
-				s = s.add(Ai[k].mul(Y[k][r]).mul(inv[k - 1]));
-			Y[i][r] = X[i][r].sub(s).mul(rAii);
-		}
-	}
-
-	// For overdetermined systems, check consistency
-	if (m > n) {
-		for (let i = rank; i < m; ++i) {
-			const Ai = A[i];
-			for (let r = 0; r < R; ++r) {
-				let s = Ai[0].mul(Y[0][r]);
-				for (let k = 1; k < rank; ++k)
-					s = s.add(Ai[k].mul(Y[k][r]));
-				if (X[i][r].sub(s).sign() !== 0)
-					return undefined;
-			}
-		}
-	}
-
-	// Backward: solve U * X = Y  (upper-triangular)
-	for (let i = rank - 2; i >= 0; --i) {
-		const Ai	= A[i];
-		const rAii	= inv[i];
-		for (let r = 0; r < R; ++r) {
-			let s = Ai[i + 1].mul(Y[i + 1][r]);
-			for (let k = i + 2; k < rank; ++k)
-				s = s.add(Ai[k].mul(Y[k][r]));
-			Y[i][r] = Y[i][r].sub(s.mul(rAii));
-		}
-	}
-
-	if (perm) {
-		const zero = X[0][0].sub(X[0][0]);
-		const invperm = invertPerm(perm);
-		return Array.from({ length: n }, (_, i) => {
-			const pi = invperm[i];
-			return pi === undefined ? makeVec(R, zero) : Array.from({ length: R }, (_, r) => Y[pi][r]);
-		});
-	}
-	return Y;
-}
-/*
 // solve A^T * X = B where B is an array of RHS columns (each length n).
-export function LUSolveBareissTranspose(A: number[][], X: number[], rank?: number) {
+export function LUSolveBareissTransposeN(A: number[][], x: number[], rank?: number) {
 	const m		= A.length;
 	const n		= A[0].length;
-	const Y		= Array<number>(m);
 
 	rank	??= Math.min(m, n);
 	if (rank > 0) {
-		const inv	= Array.from({ length: rank }, (_, k) => 1 / A[k][k]);
-
 		// Forward: solve U^T * Y = B  (upper-triangular)
-		Y[0] = X[0] * inv[0];
+		const y	= Array<number>(rank);
+		y[0]	= x[0] / A[0][0];
 		for (let i = 1; i < rank; ++i) {
-			let s	= 0;
+			let s	= A[0][i] * y[0];
 			for (let k = 1; k < i; ++k)
-				s += A[k][i] * Y[k] * inv[k - 1];
-			Y[i] = (X[i] - s) * A[i - 1][i - 1] / A[i][i];
+				s += A[k][i] * y[k] / A[k - 1][k - 1];
+			y[i] = (x[i] - s) * A[i - 1][i - 1] / A[i][i];
 		}
 
 		// For overdetermined systems, check consistency
 		if (rank < n) {
 			for (let i = rank; i < n; ++i) {
-				if (Math.abs(Y[i]) > 1e-10)
+				let s	= A[0][i] * y[0];
+				for (let k = 1; k < i; ++k)
+					s += A[k][i] * y[k];
+				if (Math.abs(x[i] - s) > 1e-10)
 					return undefined;
 			}
 		}
@@ -1197,114 +1112,54 @@ export function LUSolveBareissTranspose(A: number[][], X: number[], rank?: numbe
 		for (let i = rank - 2; i >= 0; --i) {
 			let s = 0;
 			for (let k = i + 1; k < rank; ++k)
-				s += A[k][i] * Y[k];
-			Y[i] -= s * inv[i];
-		}
-
-	}
-	return Y;
-}
-
-// Multi-RHS version: solve A^T * X = B where B is an array of RHS columns (each length n).
-export function LUSolveBareissTransposeMulti(A: number[][], X: number[][], perm?: number[]) {
-	const m		= A.length;
-	const n		= A[0].length;
-	const R		= X.length;
-	const rank	= perm ? perm.length : Math.min(m, n);
-	const inv	= Array.from({ length: rank }, (_, k) => 1 / A[k][k]);
-	const Y		= Array.from({ length: R }, () => Array<number>(m));
-
-	// Forward: solve U^T * Y = B  (upper-triangular)
-	for (let r = 0; r < R; ++r)
-		Y[r][0] = X[r][0] * inv[0];
-	for (let i = 1; i < rank; ++i) {
-		const rAii = A[i - 1][i - 1] / A[i][i];
-		for (let r = 0; r < R; ++r) {
-			const y = Y[r];
-			let s = 0;
-			for (let k = 1; k < i; ++k)
-				s += A[k][i] * y[k] * inv[k - 1];
-			y[i] = (X[r][i] - s) * rAii;
-		}
-	}
-
-	// For overdetermined systems, check consistency
-	if (n > m) {
-		for (let r = 0; r < R; ++r) {
-			for (let i = rank; i < n; ++i) {
-				if (Math.abs(Y[r][i]) > 1e-10)
-					return undefined;
-			}
-		}
-	}
-
-	// Backward: solve L^T * X = Y  (lower-triangular, unit diagonal)
-	for (let i = rank - 2; i >= 0; --i) {
-		const rAii = inv[i];
-		for (let r = 0; r < R; ++r) {
-			const y = Y[r];
-			let s = 0;
-			for (let k = i + 1; k < rank; ++k)
 				s += A[k][i] * y[k];
-			y[i] -= s * rAii;
+			y[i] -= s / A[i][i];
 		}
+		return y;
 	}
-
-	if (perm) {
-		const invperm = invertPerm(perm);
-		return Y.map(y => invperm.map(i => y[i]));
-	}
-	return Y;
 }
 
-export function LUSolveBareissTransposeMultiT<T extends bareissOps<T>>(A: T[][], X: T[][], perm?: number[]) {
+export function LUSolveBareissTransposeT<T extends bareissOps<T>>(A: T[][], x: T[], rank?: number) {
 	const m		= A.length;
 	const n		= A[0].length;
-	const R		= X.length;
-	const rank	= perm ? perm.length : Math.min(m, n);
-	const inv	= Array.from({ length: rank }, (_, k) => A[k][k].recip());
-	const Y		= Array.from({ length: R }, () => Array<T>(m));
 
-	// Forward: solve U^T * Y = B  (upper-triangular)
-	for (let r = 0; r < R; ++r)
-		Y[r][0] = X[r][0].mul(inv[0]);
-	for (let i = 1; i < rank; ++i) {
-		const rAii = A[i - 1][i - 1].div(A[i][i]);
-		for (let r = 0; r < R; ++r) {
-			const y = Y[r];
+	rank	??= Math.min(m, n);
+	if (rank > 0) {
+		// Forward: solve U^T * Y = B  (upper-triangular)
+		const y	= Array<T>(rank);
+		y[0]	= x[0].div(A[0][0]);
+		for (let i = 1; i < rank; ++i) {
 			let	s = A[0][i].mul(y[0]);
 			for (let k = 1; k < i; ++k)
-				s = s.add(A[k][i].mul(y[k]).mul(inv[k - 1]));
-			y[i] = X[r][i].sub(s).mul(rAii);
+				s = s.add(A[k][i].mul(y[k]).div(A[k - 1][k - 1]));
+			y[i] = x[i].sub(s).mul(A[i - 1][i - 1]).div(A[i][i]);
 		}
-	}
 
-	// For overdetermined systems, check consistency
-	if (n > m) {
-		for (let r = 0; r < R; ++r) {
+		// For overdetermined systems, check consistency
+		if (rank < n) {
 			for (let i = rank; i < n; ++i) {
-				if (Y[r][i].sign() !== 0)
+				let	s = A[0][i].mul(y[0]);
+				for (let k = 1; k < i; ++k)
+					s = s.add(A[k][i].mul(y[k]));
+				if (x[i].sub(s).sign() !== 0)
 					return undefined;
 			}
 		}
-	}
 
-	// Backward: solve L^T * X = Y  (lower-triangular)
-	for (let i = rank - 2; i >= 0; --i) {
-		const rAii = inv[i];
-		for (let r = 0; r < R; ++r) {
-			const y = Y[r];
+		// Backward: solve L^T * X = Y  (lower-triangular)
+		for (let i = rank - 2; i >= 0; --i) {
 			let s = A[i + 1][i].mul(y[i + 1]);
 			for (let k = i + 2; k < rank; ++k)
 				s = s.add(A[k][i].mul(y[k]));
-			y[i] = y[i].sub(s.mul(rAii));
+			y[i] = y[i].sub(s.div(A[i][i]));
 		}
+		return y;
 	}
-
-	if (perm) {
-		const invperm = invertPerm(perm);
-		return Y.map(y => invperm.map(i => y[i]));
-	}
-	return Y;
 }
-*/
+
+export function LUSolveBareissTranspose<T extends bareissType>(A: T[][], x: T[], rank?: number) {
+	return (typeof A[0][0] === 'number'
+		? LUSolveBareissTransposeN(A as number[][], x as number[], rank)
+		: LUSolveBareissTransposeT(A as bareissOps<any>[][], x as bareissOps<any>[], rank)
+	) as T[];
+}

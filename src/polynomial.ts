@@ -1,11 +1,10 @@
 /* eslint-disable custom/no-single-use-local */
 /* eslint-disable no-restricted-syntax */
 import {
-	arithmeticOps,		scalar, scalarExt,
-	isInstance,	isInstanceMaker, hasop, canop, hasStatic,	arrayOf,
-	isScalar, isScalarExt,	asScalarT, sign, compare,
-	builtinNumber,
-	arrayEntry,
+	claim,			super2, builtinNumber, hasStatic,	arrayOf,	arrayEntry,	isInstanceMaker, 
+	arithmeticOps,	hasop0,	hasop, canop, 
+	scalar, scalarExt,	isScalar, isScalarExt,
+	asScalarT, sign, compare,
 } from './core';
 
 import real from './real';
@@ -13,29 +12,33 @@ import integer from './integer';
 import big from './big';
 import gen from './gen';
 import complex, { complexT, complexFor, complexOps } from './complex';
-import rational, { rationalB, canMakeRationalOps } from './rational';
-
-import { toSuperscript } from './string';
+import rational, { rationalB, rationalT, rationalOps, canMakeRationalOps } from './rational';
 import { factorisationI, factorisationB } from './prime';
 
-import { squareFreeFactorization } from './factors';
-export {PolyMod, PolyModFactory, Factor, Extension,
-	squareFreeFactorization,
-	factorOverQ, factorOverK, factorOverK_Q, factorOverK_I,
-	factorSquareFreeOverK_Q, factorSquareFreeOverK_I,
-	partialFractionsT, partialPower, resultant, sylvesterMatrix
+import { toSuperscript } from './string';
+
+export {PolyMod, PolyModFactory, Extension,	factorType,
+	factorOverQ, factorOverK, factorOverK_Q, factorOverK_I, factorSquareFreeOverK_Q, factorSquareFreeOverK_I,
+	interpolate, resultant, discriminant, sylvesterMatrix, partialFractions
 } from './factors';
 
 const sqrt3	= Math.sqrt(3);
 const defaultEpsilon = 1e-9;
 
+export type WithMultiplicity<T> = {
+	factor:			T;
+	multiplicity:	number;
+}
+
+export type Factor<T> = WithMultiplicity<Polynomial<T>>;
+
 //-----------------------------------------------------------------------------
 //	Interfaces
 //-----------------------------------------------------------------------------
 export type coeffOps<T,S = any>	= arithmeticOps<T, S> & (hasop<'mag'> | hasop<'sign'>);
-export type PolyNTypes	= number | coeffOps<any>;
-export type PolyTypes	= PolyNTypes | bigint;
-export type PolyIType<T extends PolyTypes> = T extends number|rational ? number : T extends bigint|rationalB|canMakeRationalOps<any> ? bigint : never;
+export type polyNType	= number | coeffOps<any>;
+export type polyType	= polyNType | bigint;
+export type polyIType<T extends polyType> = T extends number|rational ? number : T extends bigint|rationalB|canMakeRationalOps<any> ? bigint : never;
 
 type normalized<T>		= T extends bigint ? rationalB : T;
 type realRoot<T>		= T extends number ? number : T extends bigint ? rationalB : T extends scalar<any> ? T : never;
@@ -49,14 +52,15 @@ interface evaluatable<T, U extends evaluatable<T, U> = any> extends hasop<'add'|
 export interface PolynomialN<C> {
 	c:		C[];
 	is<U extends C>(g: (x: C) => x is U):			this is PolynomialN<U>;
-	is<U extends PolyTypes>(g: (x: any) => x is U): this is PolynomialN<U>;
+	is<U extends polyType>(g: (x: any) => x is U): this is PolynomialN<U>;
 
 	degree():						number;
 	dup(): 							PolynomialN<C>;
-	evaluate(this: PolynomialN<number>, t: number): number;
-	evaluate(this: PolynomialN<number>, t: complex): complex;
-	evaluate(this: PolynomialN<bigint>, t: bigint): bigint;
-	evaluate(this: PolynomialN<bigint>, t: rationalB): rationalB;
+	evaluate(t: C): C;
+	//evaluate(this: PolynomialN<number>, t: number): number;
+	//evaluate(this: PolynomialN<number>, t: complex): complex;
+	//evaluate(this: PolynomialN<bigint>, t: bigint): bigint;
+	//evaluate(this: PolynomialN<bigint>, t: rationalB): rationalB;
 	evaluate<T extends coeffOps<T>>(this: PolynomialN<T>, t: T): T;
 	evaluate<U extends evaluatable<C, U>>(t: U): U;
 
@@ -75,8 +79,9 @@ export interface PolynomialN<C> {
 
 // Interface for regular polynomials
 export interface Polynomial<C> extends PolynomialN<C> {
+	create(c: C[]):					Polynomial<C>;
 	is<U extends C>(g: (x: C) => x is U):			this is Polynomial<U>;
-	is<U extends PolyTypes>(g: (x: any) => x is U): this is Polynomial<U>;
+	is<U extends polyType>(g: (x: any) => x is U): this is Polynomial<U>;
 	leadCoeff():					C;
 	
 	from(x: C|number|bigint):		Polynomial<C>;
@@ -106,7 +111,7 @@ export interface Polynomial<C> extends PolynomialN<C> {
 	shift(n: number):				Polynomial<C>;
 	
 	normalise(epsilon?: number):	PolynomialN<normalized<C>>;
-	map<U extends PolyTypes>(func: (c: C, i: number) => U): Polynomial<U>;
+	map<U extends polyType>(func: (c: C, i: number) => U): Polynomial<U>;
 	toString(x?: string, debug?: boolean): string;
 }
 
@@ -118,35 +123,82 @@ export function sparseClean<T>(a: T[]) {
 }
 
 // Overloads to ensure numeric literal arrays like `[-1, 1]` resolve to `Polynomial<number>`
-export function PolynomialN(c: readonly number[]): PolynomialN<number>;
-export function PolynomialN<T extends coeffOps<T>>(c: T[]): PolynomialN<T>;
-export function PolynomialN(c: readonly any[]) {
+//export function PolynomialN(c: readonly number[]): PolynomialN<number>;
+//export function PolynomialN<T extends coeffOps<T>>(c: T[]): PolynomialN<T>;
+//export function PolynomialN(c: readonly any[]) {
+export function PolynomialN<T extends polyNType>(c: T[]): PolynomialN<T> {
 	for (const i in c) {
 		switch (typeof c[i]) {
 			case 'number':
-				return new polynomialN((c as number[])) as PolynomialN<number>;
+				return new polynomialN((c as number[])) as any;
 			default:
-				return new polynomialNT(c as any) as unknown as PolynomialN<coeffOps<any>>;
+				return new polynomialNT(c as any) as any;
 		}
 	}
+	return undefined as never;
 }
 
 // Overloads to ensure numeric literal arrays like `[-1, 1]` resolve to `Polynomial<number>`
-export function Polynomial(c: readonly number[]): Polynomial<number>;
-export function Polynomial(c: readonly bigint[]): Polynomial<bigint>;
-export function Polynomial<T extends coeffOps<T, any>>(c: T[]): Polynomial<T>;
-export function Polynomial<T extends PolyTypes>(c: T[]): Polynomial<T>;
-export function Polynomial(c: readonly any[]) {
+//export function Polynomial(c: readonly number[]): Polynomial<number>;
+//export function Polynomial(c: readonly bigint[]): Polynomial<bigint>;
+//export function Polynomial<T extends coeffOps<T, any>>(c: T[]): Polynomial<T>;
+//export function Polynomial<T extends polyType>(c: T[]): Polynomial<T extends number ? number : T>;
+//export function Polynomial(c: readonly any[]) {
+export function Polynomial<T extends polyType>(c: T[]): Polynomial<T> {
 	for (const i in c) {
 		switch (typeof c[i]) {
 			case 'number':
-				return new polynomial((c as number[])) as Polynomial<number>;
+				return new polynomial((c as number[])) as any;
 			case 'bigint':
-				return new polynomialB(c as bigint[]) as Polynomial<bigint>;
+				return new polynomialB(c as bigint[]) as any;
 			default:
-				return new polynomialT(c as any) as unknown as Polynomial<coeffOps<any>>;
+				return new polynomialT(c as any) as any;
 		}
 	}
+	return undefined as never;
+}
+
+type polycons<T> = new(c: T[])=>Polynomial<T>;
+const overs: Record<string, Map<polycons<any>, polycons<any>>> = {};
+
+function over<T>(klass: polycons<T>, v: string) {
+	const	o = overs[v] ??= new Map<polycons<any>, polycons<any>>();
+	let		c = o.get(klass);
+
+	if (!c) {
+		c = class extends klass {
+			toString() { return super.toString(v); }
+			map<U extends polyType>(func: (c: T, i: number) => U): Polynomial<U> {
+				return PolynomialOver(v, sparseClean(this.c.map(func)));
+			}
+
+		};// as new(c: T[]) => Polynomial<T>;
+		o.set(klass, c);
+	}
+	
+	return c;
+}
+
+
+export function PolynomialOver<T extends polyType>(v: string, c: T[]): Polynomial<T> {
+	for (const i in c) {
+		switch (typeof c[i]) {
+			case 'number':
+				return new (over(polynomial, v))((c as number[])) as any;
+			case 'bigint':
+				return new (over(polynomialB, v))(c as bigint[]) as any;
+			default:
+				return new (over(polynomialT, v))(c as any) as any;
+		}
+	}
+	return undefined as never;
+}
+
+
+export function setPolyVariable<T extends polyType>(p: Polynomial<T>, v: string) {
+	return Object.assign(p, {
+		toString() { return super2(p, 'toString', v); }
+	});
 }
 
 function integerPolynomialN(p : Polynomial<number>) : Polynomial<number> {
@@ -154,33 +206,39 @@ function integerPolynomialN(p : Polynomial<number>) : Polynomial<number> {
 	return p.map(v => Math.round(v * den));
 }
 
-export function integerPolynomial<T extends PolyTypes>(p0 : Polynomial<T>|PolynomialN<T>) : Polynomial<PolyIType<T>> {
+export function integerPolynomial<T extends polyType & canop<'divmod'>>(p0 : Polynomial<T>|PolynomialN<T>, allowbig: false) : Polynomial<number>;
+export function integerPolynomial<T extends polyType & canop<'divmod'>>(p0 : Polynomial<T>|PolynomialN<T>, allowbig?: true) : Polynomial<polyIType<T>>;
+
+export function integerPolynomial<T extends polyType & canop<'divmod'>>(p0 : Polynomial<T>|PolynomialN<T>, allowbig = true) {
 	const p = p0.unmonic();
 	if (p.is(big.is)) {
-		return p as any;
+		return allowbig ? p : p.map(v => Number(v));
 
 	} else if (p.is(real.is)) {
-		return integerPolynomialN(p) as any;
+		return integerPolynomialN(p);
 
 	} else if (p.is(isInstanceMaker(rationalB))) {
 		const p2: Polynomial<rationalB> = p;
-		const m = big.lcm(...p2.c.map(v => v.den));
-		return p2.map(v => v.num * (m / v.den)) as any;
+		const m = big.lcm(...p2.c.filter(()=>true).map(v => v.den));
+		return allowbig
+			? p2.map(v => v.num * (m / v.den))
+			: p2.map(v => Number(v.num * (m / v.den)));
 
 	} else if (p.is(isInstanceMaker(rational))) {
 		const p2: Polynomial<rational> = p;
-		const m = integer.lcm(...p2.c.map(v => v.den as integer));
-		return p2.map(v => v.num * (m / v.den)) as any;
+		const m = integer.lcm(...p2.c.filter(()=>true).map(v => v.den as integer));
+		return p2.map(v => v.num * (m / v.den));
 
 	} else if (p.is(isScalar)) {
 		const p2: Polynomial<scalar<any, any> & hasop<'recip'|'divmod'>> = p as any;
 		const den = gen.commonDenominator(p2.c.filter(()=>true));
 		const one = p2.leadCoeff().from(1);
-		return p2.map(v => {
+		const bigpoly = p2.map(v => {
 			const t = v.scale(den);
 			t.divmod(one);
 			return t;
 		});
+		return allowbig ? bigpoly : bigpoly.map(v => Number(v));
 	} else {
 		return undefined as any;
 	}
@@ -233,16 +291,11 @@ function polynomialString<T>(coefficients: T[], x: string, debug: boolean): stri
 	return  coefficients.map((coef: T, i) => coefficientString(coef, i, x, debug)).reverse().join(' + ');
 }
 
-function scalarPolynomialString<T extends hasop<'sign'|'abs'>>(coefficients: T[], x: string, debug: boolean): string {
-	return coefficients.map((coef, i) =>
-		coef.sign() === 0 ? '' : (coef.sign() < 0 ? ' - ' : ' + ') + coefficientString(coef.abs(), i, x, debug)
-	).reverse().join('');
-}
-
-function lessThan<T extends canop<'valueOf'>>(a: T, b: number): boolean {
-	return	typeof a === 'number' ? a < b
-		:	typeof a === 'bigint' ? a < BigInt(b)
-		:	a.valueOf() < b;
+function scalarPolynomialString<T extends hasop<'sign'|'neg'>>(coefficients: T[], x: string, debug: boolean): string {
+	return coefficients.map((coef, i) => {
+		const sign = coef.sign();
+		return sign === 0 ? '' : (sign < 0 ? ' - ' : ' + ') + coefficientString(sign < 0 ? coef.neg() : coef, i, x, debug);
+	}).reverse().join('');
 }
 
 //-----------------------------------------------------------------------------
@@ -356,7 +409,8 @@ function arrayRscaleT<T extends coeffOps<T>>(a: T[], b: T|number): T[] {
 //	sparse arrays
 //-----------------------------------------------------------------------------
 function sparseShift<T>(a: T[], n: number): T[] {
-	return n === 0 ? a : n > 0 ? Array(n).concat(a) as T[] : a.slice(-n);
+//	return n === 0 ? a : n > 0 ? Array(n).concat(a) as T[] : a.slice(-n);
+	return n >= 0 ? Array(n).concat(a) as T[] : a.slice(-n);
 }
 
 // clean
@@ -407,8 +461,9 @@ function sparseTrimT<T extends coeffOps<T>>(a: T[]) {
 		if (arrayOf(a, hasop('sign'))) {
 			while (k-- && a[+keys[k]].sign() === 0)
 				;
-		} else if (arrayOf(a, hasop('mag'))) {
-			while (k-- && lessThan(a[+keys[k]].mag(), defaultEpsilon))
+		} else {//if (arrayOf(a, hasop('mag'))) {
+			claim(arrayOf(a, hasop('mag')));
+			while (k-- && gen.approx0(a[+keys[k]], defaultEpsilon))
 				;
 		}
 		a.length = k < 0 ? 0 : +keys[k] + 1;
@@ -455,37 +510,37 @@ function sparseSubT<T extends coeffOps<T>>(a: T[], b: T[]): T[] {
 // evaluate
 
 function sparseEvaluate(c: number[], x: number, monic: boolean): number {
-    let result	= 0;
-    let xpow	= 1;
-    let exp 	= 0;
-    
-    for (const i in c) {
+	let result	= 0;
+	let xpow	= 1;
+	let exp 	= 0;
+	
+	for (const i in c) {
 		for (const exp1 = +i; exp < exp1; ++exp)
-            xpow *= x;
-        result += c[i] * xpow;
-    }
+			xpow *= x;
+		result += c[i] * xpow;
+	}
 	if (monic) {
 		for (const exp1 = c.length; exp < exp1; ++exp)
-            xpow *= x;
-        result += xpow;
+			xpow *= x;
+		result += xpow;
 	}
-    return result;
+	return result;
 }
 function sparseEvaluateB(c: bigint[], x: bigint): bigint {
-    let result	= 0n;
-    let xpow	= 1n;
-    let exp 	= 0;
-    
-    for (const i in c) {
+	let result	= 0n;
+	let xpow	= 1n;
+	let exp 	= 0;
+	
+	for (const i in c) {
 		for (const exp1 = +i; exp < exp1; ++exp)
-            xpow *= x;
-        result += c[i] * xpow;
-    }
-    return result;
+			xpow *= x;
+		result += c[i] * xpow;
+	}
+	return result;
 }
 function sparseEvaluateT<T extends coeffOps<T>>(c: T[], x: T, monic: boolean): T {
-    let result: T|undefined;
-    let exp 	= 1;
+	let result: T|undefined;
+	let exp 	= 1;
 	let xpow	= x;
 	
 	for (const i in c) {
@@ -502,12 +557,12 @@ function sparseEvaluateT<T extends coeffOps<T>>(c: T[], x: T, monic: boolean): T
 			xpow = xpow.mul(x);
 		result = result ? result.add(xpow) : xpow;
 	}
-    return result!;
+	return result ?? x.sub(x);
 }
 function sparseEvaluateTU<T, U extends evaluatable<T, U>>(c: T[], x: U, monic: boolean): U {
-    let result: U|undefined;
+	let result: U|undefined;
 	let xpow	= x;
-    let exp 	= 1;
+	let exp 	= 1;
 	
 	for (const i in c) {
 		const exp1 = +i;
@@ -524,7 +579,7 @@ function sparseEvaluateTU<T, U extends evaluatable<T, U>>(c: T[], x: U, monic: b
 			xpow = xpow.mul(x);
 		result = result ? result.add(xpow) : xpow;
 	}
-    return result!;
+	return result ?? (hasop0('sub', x) ? x.sub(x) : undefined!);
 }
 
 // multiply
@@ -729,6 +784,8 @@ function sparsePseudoDivmodT<T extends coeffOps<T>>(a: T[], b: T[]) {
 	return [];
 }
 
+// synthetic-division
+
 function sparseSyntheticDiv(a: number[], r: number): number {
 	for (let i = a.length - 1; i--;)
 		a[i] = (a[i] ?? 0) + a[i + 1] * r;
@@ -736,29 +793,65 @@ function sparseSyntheticDiv(a: number[], r: number): number {
 }
 function sparseSyntheticDivR(a: number[], r: rational): number {
 	for (let i = a.length - 1; i--;)
-		a[i] = (a[i] ?? 0) * r.den + a[i + 1] * r.num;
+		a[i] = ((a[i] ?? 0) * r.den + a[i + 1] * r.num) / r.den;
 	return a.shift() ?? 0;
 }
-
 function sparseSyntheticDivB(a: bigint[], r: bigint): bigint {
 	for (let i = a.length - 1; i--;)
 		a[i] = (a[i] ?? 0n) + a[i + 1] * r;
 	return a.shift() ?? 0n;
 }
 function sparseSyntheticDivBR(a: bigint[], r: rationalB): bigint {
-	for (let i = a.length - 1; i--;)
-		a[i] = (a[i] ?? 0n) * r.den + a[i + 1] * r.num;
+	let d = r.den;
+	for (let i = a.length - 1; i--;) {
+		a[i] = (a[i] ?? 0) * d + a[i + 1] * r.num;
+		d *= r.den;
+	}
+	
+	if (a[0] === 0n) {
+		// if was a root, these divisions are safe
+		for (let i = 0; i < a.length; i++) {
+			d /= r.den;
+			a[i] /= d;
+		}
+	} else {
+		// otherwise scale up consistently
+		d = r.den;
+		for (let i = 1; i < a.length; i++) {
+			a[i] *= d;
+			d *= r.den;
+		}
+	}
 	return a.shift() ?? 0n;
 }
-
 function sparseSyntheticDivT<T extends coeffOps<T>>(a: T[], r: T): T {
 	for (let i = a.length - 1; i--;)
 		a[i] = a[i] ? a[i].add(a[i + 1].mul(r)) : a[i + 1].mul(r);
 	return a.shift()!;
 }
 function sparseSyntheticDivTR<T extends coeffOps<T>>(a: T[], r: rationalRoot<T>): T {
-	for (let i = a.length - 1; i--;)
-		a[i] = a[i] ? a[i].scale(r.den).add(a[i + 1].scale(r.num)) : a[i + 1].scale(r.num);
+//	for (let i = a.length - 1; i--;)
+//		a[i] = a[i] ? a[i].scale(r.den).add(a[i + 1].scale(r.num)) : a[i + 1].scale(r.num);
+	const	den = r.den as number;
+	let		d	= den;
+	for (let i = a.length - 1; i--;) {
+		a[i] = a[i] ? a[i].scale(d).add(a[i + 1].scale(r.num)) : a[i + 1].scale(r.num);
+		d = d * den;
+	}
+	if (gen.approx0(a[0])) {
+		// if was a root, these divisions are safe
+		for (let i = 0; i < a.length; i++) {
+			d /= den;
+			a[i] = a[i].scale(1 / Number(d));
+		}
+	} else {
+		// otherwise scale up consistently
+		d = den;
+		for (let i = 1; i < a.length; i++) {
+			a[i] = a[i].scale(d);
+			d *= den;
+		}
+	}
 	return a.shift()!;
 }
 
@@ -1030,86 +1123,80 @@ class polynomial implements Polynomial<number> {
 	constructor(public c: number[]) {
 		sparseTrim(c);
 	}
+	create(c: number[]): this {
+		return new (this.constructor as any)(c);
+	}
+
 	is<U extends number>(g: (x: number) => x is U):	this is Polynomial<U>;
-	is<U extends PolyTypes>(g: (x: any) => x is U):	this is Polynomial<U>;
+	is<U extends polyType>(g: (x: any) => x is U):	this is Polynomial<U>;
 	is(g: (x: any) => boolean):						this is Polynomial<any> { return arrayOf(this.c, g as any); }
 
-	leadCoeff() 			{ return this.c[this.c.length - 1] ?? 0; }
-	unmonic()				{ return this; }
-	degree()				{ return this.c.length - 1; }
-	content() 				{ return real.gcd(...this.c); }
-	shift(n: number)		{ return new polynomial(sparseShift(this.c, n)); }
+	leadCoeff() 				{ return this.c[this.c.length - 1] ?? 0; }
+	unmonic()					{ return this; }
+	degree()					{ return this.c.length - 1; }
+	content() 					{ return real.gcd(...this.c); }
+	shift(n: number)			{ return this.create(sparseShift(this.c, n)); }
+	deriv() 					{ return this.create(this.c.slice(1).map((v, i) => v * (i + 1))); }
 
-	dup()					{ return new polynomial(this.c.slice()); }
-	abs()					{ return this.leadCoeff() < 0 ? new polynomial(this.c.map(v => -v)) : this; }
-	neg()					{ return new polynomial(this.c.map(v => -v)); }
-	sign()					{ return Math.sign(this.leadCoeff()); }
-	from(x: number) 		{ return new polynomial([x]); }
-	scale(b: number)		{ return new polynomial(this.c.map(a => a * b)); }
-	rscale(b: number)		{ return this.scale(1 / b); }
-	ipow(b: number)			{ return gen.ipow(this, b); }
+	dup()						{ return this.create(this.c.slice()); }
+	abs()						{ return this.leadCoeff() < 0 ? this.create(this.c.map(v => -v)) : this; }
+	neg()						{ return this.create(this.c.map(v => -v)); }
+	sign()						{ return Math.sign(this.leadCoeff()); }
+	from(x: number) 			{ return this.create([x]); }
+	scale(b: number)			{ return this.create(this.c.map(a => a * b)); }
+	rscale(b: number)			{ return this.scale(1 / b); }
+	ipow(b: number)				{ return gen.ipow(this, b); }
 
-	compare(b: polynomial)	{ return arrayCompare(this.c, b.c); }
-	eq(b: polynomial)		{ return arrayEq(this.c, b.c); }
-	lt(b: polynomial)		{ return this.compare(b) < 0; }
+	compare(b: polynomial)		{ return arrayCompare(this.c, b.c); }
+	eq(b: polynomial)			{ return arrayEq(this.c, b.c); }
+	lt(b: polynomial)			{ return this.compare(b) < 0; }
+	add(b: number|polynomial) 	{ return this.dup().selfAdd(b); }
+	sub(b: number|polynomial) 	{ return this.dup().selfSub(b); }
+	mul(b: polynomial) 			{ return this.create(sparseMultiply(this.c, b.c, false)); }
+	div(b: polynomial) 			{ return this.create(sparseDivMod(this.c.slice(), b.c)); }
+	divmod(b: polynomial)		{ return this.create(sparseDivMod(this.c, b.c)); }
+	pseudoDivmod(b: polynomial) { return this.create(sparsePseudoDivmod(this.c, b.c)); }
+
+	syntheticDiv(b: number|rational): number {
+		return typeof b === 'number'
+			? sparseSyntheticDiv(this.c, b)
+			: sparseSyntheticDivR(this.c, b);
+	}
 
 	evaluate<U extends evaluatable<number>|number>(t: U): U {
 		return typeof t === 'number'
 			? sparseEvaluate(this.c, t, false) as U
 			: sparseEvaluateTU(this.c, t, false) as U;
 	}
-	deriv() {
-		return new polynomial(this.c.slice(1).map((v, i) => v * (i + 1)));
-	}
-	add(b: number|polynomial) {
-		return this.dup().selfAdd(b);
-	}
-	sub(b: number|polynomial) {
-		return this.dup().selfSub(b);
-	}
-	mul(b: polynomial) {
-		return new polynomial(sparseMultiply(this.c, b.c, false));
-	}
-	div(b: polynomial) {
-		return new polynomial(sparseDivMod(this.c.slice(), b.c));
-	}
 
 	selfAdd(b: number|polynomial) {
-		if (typeof b === 'number') {
-			this.c[0] = (this.c[0] ?? 0) + b;
-		} else {
-			sparseAdd(this.c, b.c);
-			sparseTrim(this.c);
+		if (b) {
+			if (typeof b === 'number') {
+				this.c[0] = (this.c[0] ?? 0) + b;
+			} else {
+				sparseAdd(this.c, b.c);
+				sparseTrim(this.c);
+			}
 		}
 		return this;
 	}
 	selfSub(b: number|polynomial) {
-		if (typeof b === 'number') {
-			this.c[0] = (this.c[0] ?? 0) - b;
-		} else {
-			sparseSub(this.c, b.c);
-			sparseTrim(this.c);
+		if (b) {
+			if (typeof b === 'number') {
+				this.c[0] = (this.c[0] ?? 0) - b;
+			} else {
+				sparseSub(this.c, b.c);
+				sparseTrim(this.c);
+			}
 		}
 		return this;
 	}
-	selfScale(b: number) {
-		arrayScale(this.c, b);
-	}
-	selfRscale(b: number) {
-		this.selfScale(1 / b);
-	}
+	selfScale(b: number) 		{ arrayScale(this.c, b); }
+	selfRscale(b: number) 		{ this.selfScale(1 / b); }
 
-	divmod(b: polynomial) {
-		return new polynomial(sparseDivMod(this.c, b.c));
-	}
-	pseudoDivmod(b: polynomial) {
-		return new polynomial(sparsePseudoDivmod(this.c, b.c));
-	}
-	syntheticDiv(b: number|rational): number {
-		return typeof b === 'number'
-			? sparseSyntheticDiv(this.c, b)
-			: sparseSyntheticDivR(this.c, b);
-	}
+	rationalRoots(): rational[] 					{ return rationalRoots(this); }
+	realRoots(epsilon = defaultEpsilon): number[] 	{ return this.normalise().realRoots(epsilon); }
+	allRoots(epsilon = defaultEpsilon): complex[] 	{ return this.normalise(epsilon).allRoots(epsilon); }
 
 	normalise(epsilon = defaultEpsilon) {
 		let i = this.c.length - 1;
@@ -1118,17 +1205,9 @@ class polynomial implements Polynomial<number> {
 		const f = 1 / this.c[i];
 		return new polynomialN(this.c.slice(0, i).map(v => v * f));
 	}
-	rationalRoots(): rational[] {
-		return rationalRoots(this);
-	}
-	realRoots(epsilon = defaultEpsilon): number[] {
-		return this.normalise().realRoots(epsilon);
-	}
-	allRoots(epsilon = defaultEpsilon): complex[] {
-		return this.normalise(epsilon).allRoots(epsilon);
-	}
-	map<U extends PolyTypes>(func: (c: number, i: number) => U): Polynomial<U> {
-		return Polynomial(sparseClean(this.c.map((c, i) => func(c, i))));
+
+	map<U extends polyType>(func: (c: number, i: number) => U): Polynomial<U> {
+		return Polynomial(sparseClean(this.c.map(func)));
 	}
 
 	toString(x = 'x', debug = false) {
@@ -1148,38 +1227,28 @@ class polynomial implements Polynomial<number> {
 class polynomialN implements PolynomialN<number> {
 	constructor(public c: number[]) {}
 	is<U extends number>(g: (x: number) => x is U):	this is PolynomialN<U>;
-	is<U extends PolyTypes>(g: (x: any) => x is U):	this is PolynomialN<U>;
+	is<U extends polyType>(g: (x: any) => x is U):	this is PolynomialN<U>;
 	is(g: (x: any) => boolean):						this is PolynomialN<any> { return arrayOf(this.c, g as any); }
 
-	unmonic()	{ return new polynomial([...this.c, 1]); }
-	degree()	{ return this.c.length; }
-	dup()		{ return new polynomialN(this.c.slice()); }
-	abs()		{ return this; }
-	sign()		{ return this.c.length ? 1 : 0; }
+	unmonic()				{ return new polynomial([...this.c, 1]); }
+	degree()				{ return this.c.length; }
+	deriv() 				{ return new polynomial([...this.c.slice(1).map((v, i) => v * (i + 1)), this.c.length]); }
+
+	dup()					{ return new polynomialN(this.c.slice()); }
+	abs()					{ return this; }
+	sign()					{ return this.c.length ? 1 : 0; }
+	mul(b: polynomialN) 	{ return new polynomialN(sparseMultiply(this.c, b.c, true)); }
+	div(b: polynomialN) 	{ return new polynomialN(sparseDivMonic(this.c.slice(), b.c)); }
 
 	evaluate<U extends number|evaluatable<number>>(t: U): U {
 		return typeof t === 'number'
 			? sparseEvaluate(this.c, t, true) as U
 			: sparseEvaluateTU(this.c, t, true) as U;
 	}
-	deriv() {
-		return new polynomial([...this.c.slice(1).map((v, i) => v * (i + 1)), this.c.length]);
-	}
-	mul(b: polynomialN) {
-		return new polynomialN(sparseMultiply(this.c, b.c, true));
-	}
-	div(b: polynomialN) {
-		return new polynomialN(sparseDivMonic(this.c.slice(), b.c));
-	}
-	rationalRoots(): rational[] {
-		return rationalRoots(this);
-	}
-	realRoots(epsilon = defaultEpsilon): number[] {
-		return normPolyRealRootsN(this.c, epsilon);
-	}
-	allRoots(epsilon = defaultEpsilon): complex[] {
-		return normPolyComplexRootsN(this.c, epsilon);
-	}
+	rationalRoots(): rational[] 					{ return rationalRoots(this); }
+	realRoots(epsilon = defaultEpsilon): number[] 	{ return normPolyRealRootsN(this.c, epsilon); }
+	allRoots(epsilon = defaultEpsilon): complex[] 	{ return normPolyComplexRootsN(this.c, epsilon); }
+
 	toString(x = 'x', debug = false) {
 		return	this.degree() === 0 ? '1'
 			:	coefficientString(1, this.degree(), x, debug) + this.c.map((coef, i) =>
@@ -1194,96 +1263,84 @@ class polynomialN implements PolynomialN<number> {
 //-----------------------------------------------------------------------------
 
 class polynomialB implements Polynomial<bigint> {
-	constructor(public c: bigint[]) { sparseTrimB(this.c); }
+	constructor(public c: bigint[]) {
+		sparseTrimB(this.c);
+	}
+	create(c: bigint[]): this {
+		return new (this.constructor as any)(c);
+	}
+	
 	is<U extends bigint>(g: (x: bigint) => x is U):	this is Polynomial<U>;
-	is<U extends PolyTypes>(g: (x: any) => x is U):	this is Polynomial<U>;
+	is<U extends polyType>(g: (x: any) => x is U):	this is Polynomial<U>;
 	is(g: (x: any) => boolean):						this is Polynomial<any> { return arrayOf(this.c, g as any); }
 
-	leadCoeff() 			{ return this.c[this.c.length - 1] ?? 0n; }
-	unmonic()				{ return this; }
-	degree()				{ return this.c.length - 1; }
-	content()				{ return big.gcd(...this.c); }
-	shift(n: number)		{ return new polynomialB(sparseShift(this.c, n)); }
+	leadCoeff() 				{ return this.c[this.c.length - 1] ?? 0n; }
+	unmonic()					{ return this; }
+	degree()					{ return this.c.length - 1; }
+	content()					{ return big.gcd(...this.c); }
+	shift(n: number)			{ return new polynomialB(sparseShift(this.c, n)); }
+	deriv() 					{ return this.create(this.c.slice(1).map((v, i) => v * BigInt(i + 1))); }
 
-	dup()					{ return new polynomialB(this.c.slice()); }
-	abs()					{ return this.leadCoeff() < 0n ? new polynomialB(this.c.map(v => -v)) : this; }
-	neg()					{ return new polynomialB(this.c.map(v => -v)); }
-	sign()					{ return big.sign(this.leadCoeff()); }
-	from(x: bigint|number)	{ return new polynomialB([BigInt(x)]); }
-	scale(b: bigint)		{ return new polynomialB(this.c.map(a => a * b)); }
-	rscale(b: bigint)		{ return new polynomialB(this.c.map(a => a / b)); }
-	ipow(b: number)			{ return gen.ipow(this, b); }
+	dup()						{ return new polynomialB(this.c.slice()); }
+	abs()						{ return this.leadCoeff() < 0n ? new polynomialB(this.c.map(v => -v)) : this; }
+	neg()						{ return new polynomialB(this.c.map(v => -v)); }
+	sign()						{ return big.sign(this.leadCoeff()); }
+	from(x: bigint|number)		{ return new polynomialB([BigInt(x)]); }
+	scale(b: bigint)			{ return new polynomialB(this.c.map(a => a * b)); }
+	rscale(b: bigint)			{ return new polynomialB(this.c.map(a => a / b)); }
+	ipow(b: number)				{ return gen.ipow(this, b); }
 
-	compare(b: polynomialB)	{ return arrayCompare(this.c, b.c); }
-	eq(b: polynomialB)		{ return arrayEq(this.c, b.c); }
-	lt(b: polynomialB)		{ return this.compare(b) < 0; }
+	compare(b: polynomialB)		{ return arrayCompare(this.c, b.c); }
+	eq(b: polynomialB)			{ return arrayEq(this.c, b.c); }
+	lt(b: polynomialB)			{ return this.compare(b) < 0; }
+	add(b: bigint|polynomialB) 	{ return this.dup().selfAdd(b); }
+	sub(b: bigint|polynomialB) 	{ return this.dup().selfSub(b); }
+	mul(b: polynomialB) 		{ return new polynomialB(sparseMultiplyB(this.c, b.c)); }
+	div(b: polynomialB) 		{ return new polynomialB(sparseDivModB(this.c.slice(), b.c)); }
+	divmod(b: polynomialB) 		{ return new polynomialB(sparseDivModB(this.c, b.c)); }
+	pseudoDivmod(b: polynomialB)	{ return new polynomialB(sparsePseudoDivmodB(this.c, b.c)); }
 
-	evaluate<U extends bigint|rationalB>(t: U): U {
-		return isInstance(t, rationalB)
-			? rationalB(sparseEvaluateB(this.c, t.num), sparseEvaluateB(this.c, t.den)) as U
-			: sparseEvaluateB(this.c, t) as U;
-	}
-	deriv() {
-		return new polynomialB(this.c.slice(1).map((v, i) => v * BigInt(i + 1)));
-	}
-	add(b: bigint|polynomialB) {
-		return this.dup().selfAdd(b);
-	}
-	sub(b: bigint|polynomialB) {
-		return this.dup().selfSub(b);
-	}
-	mul(b: polynomialB) {
-		return new polynomialB(sparseMultiplyB(this.c, b.c));
-	}
-	div(b: polynomialB) {
-		return new polynomialB(sparseDivModB(this.c.slice(), b.c));
-	}
-
-	selfAdd(b: bigint|polynomialB) {
-		if (typeof b === 'bigint') {
-			this.c[0] = (this.c[0] ?? 0n) + b;
-		} else {
-			sparseAddB(this.c, b.c);
-			sparseTrimB(this.c);
-		}
-		return this;
-	}
-	selfSub(b: bigint|polynomialB) {
-		if (typeof b === 'bigint') {
-			this.c[0] = (this.c[0] ?? 0n) - b;
-		} else {
-			sparseSubB(this.c, b.c);
-			sparseTrimB(this.c);
-		}
-		return this;
-	}
-	selfScale(b: bigint) {
-		arrayScaleB(this.c, b);
-	}
-	selfRscale(b: bigint) {
-		arrayRscaleB(this.c, b);
-	}
-
-	divmod(b: polynomialB) {
-		return new polynomialB(sparseDivModB(this.c, b.c));
-	}
-	pseudoDivmod(b: polynomialB) {
-		return new polynomialB(sparsePseudoDivmodB(this.c, b.c));
-	}
 	syntheticDiv(b: bigint|rationalB): bigint {
 		return typeof b === 'bigint'
 			? sparseSyntheticDivB(this.c, b)
 			: sparseSyntheticDivBR(this.c, b);
 	}
 
-	normalise(_epsilon = defaultEpsilon) {
-		const d = this.leadCoeff();
-		return new polynomialNT<rationalB>(this.c.slice(0, -1).map(v => rationalB(v, d)));
+	evaluate<U extends bigint|rationalB>(t: U): U {
+		return (typeof t === 'bigint'
+			? sparseEvaluateB(this.c, t)
+			: rationalB(sparseEvaluateB(this.c, t.num), sparseEvaluateB(this.c, t.den))
+		 ) as U;
 	}
 
-	rationalRoots(): rationalB[] {
-		return rationalRoots(this);
+	selfAdd(b: bigint|polynomialB) {
+		if (b) {
+			if (typeof b === 'bigint') {
+				this.c[0] = (this.c[0] ?? 0n) + b;
+			} else {
+				sparseAddB(this.c, b.c);
+				sparseTrimB(this.c);
+			}
+		}
+		return this;
 	}
+	selfSub(b: bigint|polynomialB) {
+		if (b) {
+			if (typeof b === 'bigint') {
+				this.c[0] = (this.c[0] ?? 0n) - b;
+			} else {
+				sparseSubB(this.c, b.c);
+				sparseTrimB(this.c);
+			}
+		}
+		return this;
+	}
+	selfScale(b: bigint) 	{ arrayScaleB(this.c, b); }
+	selfRscale(b: bigint) 	{ arrayRscaleB(this.c, b); }
+
+	rationalRoots(): rationalB[]	{ return rationalRoots(this); }
+	allRoots(): never				{ return undefined as never; }
+
 	realRoots(): rationalB[] {
 		const sf = squareFreeFactorization(this);
 		const roots: rationalB[] = [];
@@ -1295,11 +1352,13 @@ class polynomialB implements Polynomial<bigint> {
 		}
 		return roots;
 	}
-	allRoots(): never {
-		return undefined as never;
+
+	normalise(_epsilon = defaultEpsilon) {
+		const d = this.leadCoeff();
+		return new polynomialNT<rationalB>(this.c.slice(0, -1).map(v => rationalB(v, d)));
 	}
-	map<U extends PolyTypes>(func: (c: bigint, i: number) => U): Polynomial<U> {
-		return Polynomial(sparseClean(this.c.map((c, i) => func(c, i))));
+	map<U extends polyType>(func: (c: bigint, i: number) => U): Polynomial<U> {
+		return Polynomial(sparseClean(this.c.map(func)));
 	}
 
 	toString(x = 'x', debug = false) {
@@ -1319,39 +1378,53 @@ class polynomialT<T extends coeffOps<T>> implements Polynomial<T> {
 	constructor(public c: T[]) {
 		sparseTrimT(c);
 	}
+	create(c: T[]): this {
+		return new (this.constructor as any)(c);
+	}
 	is<U extends T>(g: (x: T) => x is U):			this is Polynomial<U>;
-	is<U extends PolyTypes>(g: (x: any) => x is U):	this is Polynomial<U>;
-	is(g: (x: any) => boolean):						this is Polynomial<any> { return g(this.leadCoeff()); }
+	is<U extends polyType>(g: (x: any) => x is U):	this is Polynomial<U>;
+	is(g: (x: any) => boolean):						this is Polynomial<any> { return this.c.length ? g(this.leadCoeff()) : false; }
 
 	isCoeff(b: any): b is T	{ return b.constructor === this.leadCoeff()?.constructor; }
 
-	unmonic()			{ return this; }
-	leadCoeff() 		{ return this.c[this.c.length - 1]; }
-	degree()			{ return this.c.length - 1; }
-	shift(n: number)	{ return new polynomialT(sparseShift(this.c, n)); }
-	dup() 				{ return new polynomialT<T>(this.c.slice()); }
-	abs()				{ return this.is(hasop('sign')) && this.c[this.c.length-1].sign() < 0 ? new polynomialT(this.c.map(v => v.neg())) : this; }
-	neg()				{ return new polynomialT(this.c.map(v => v.neg())); }
-	sign()				{ return this.c.length < 1 ? 0 : this.is(hasop('sign')) ? this.c[this.c.length-1].sign() : NaN; }
-	scale(b: number|T)	{ return new polynomialT(typeof b === 'number' ? this.c.map(a => a.scale(b)) : this.c.map(a => a.mul(b))); }
-	rscale(b: number|T)	{ return typeof b === 'number' ? this.scale(1 / b) : new polynomialT(this.c.map(a => a.div(b))); }
-	ipow(b: number)		{ return gen.ipow(this, b); }
+	unmonic()						{ return this; }
+	leadCoeff() 					{ return this.c[this.c.length - 1]; }
+	degree()						{ return this.c.length - 1; }
+	content()						{ return gen.gcd(...this.c as any); }
+	shift(n: number)				{ return this.create(sparseShift(this.c, n)); }
+	deriv() 						{ return this.create(this.c.slice(1).map((v, i) => v.scale(i + 1))); }
 
-	compare(b: polynomialT<T>)	{ return this.is(hasop('lt')) ? arrayCompareT(this.c as any, b.c as any) : NaN; }
-	eq(b: polynomialT<T>) 		{ return arrayEqT(this.c, b.c); }
-	lt(b: polynomialT<T>)		{ return this.compare(b) < 0; }
+	dup() 							{ return this.create(this.c.slice()); }
+	abs()							{ return this.is(hasop('sign')) && this.c[this.c.length-1].sign() < 0 ? this.create(this.c.map(v => v.neg())) : this; }
+	neg()							{ return this.create(this.c.map(v => v.neg())); }
+	sign()							{ return this.c.length < 1 ? 0 : this.is(hasop('sign')) ? this.c[this.c.length-1].sign() : NaN; }
+	scale(b: number|T)				{ return this.create(typeof b === 'number' ? this.c.map(a => a.scale(b)) : this.c.map(a => a.mul(b))); }
+	rscale(b: number|T)				{ return typeof b === 'number' ? this.scale(1 / b) : this.create(this.c.map(a => a.div(b))); }
+	ipow(b: number)					{ return gen.ipow(this, b); }
+
+	compare(b: polynomialT<T>)		{ return this.is(hasop('lt')) ? arrayCompareT(this.c as any, b.c as any) : NaN; }
+	eq(b: polynomialT<T>) 			{ return arrayEqT(this.c, b.c); }
+	lt(b: polynomialT<T>)			{ return this.compare(b) < 0; }
+	add(b: T|polynomialT<T>) 		{ return this.dup().selfAdd(b); }
+	sub(b: T|polynomialT<T>) 		{ return this.dup().selfSub(b); }
+	mul(b: polynomialT<T>) 			{ return this.create(sparseMultiplyT(this.c, b.c, false)); }
+	div(b: polynomialT<T>) 			{ return this.dup().divmod(b); }
+	divmod(b: polynomialT<T>) 		{ return this.create(sparseDivModT(this.c, b.c)); }
+	pseudoDivmod(b: polynomialT<T>) { return this.create(sparsePseudoDivmodT(this.c, b.c)); }
+
+	syntheticDiv(b: T|rationalRoot<T>): T {
+		return this.isCoeff(b)
+			? sparseSyntheticDivT(this.c, b)
+			: sparseSyntheticDivTR(this.c, b);
+	}
 
 	from(x: number|T) {
 		if (!real.is(x))
-			return new polynomialT([x]);
+			return this.create([x]);
 		const lead = this.leadCoeff();
 		if (lead && hasop('from')(lead))
-			return new polynomialT([lead.from(x)]);
+			return this.create([lead.from(x)]);
 		throw new Error("Cannot create polynomial from type");
-	}
-
-	content(): T extends scalar<any> ? T : never {
-		return (this.is(isScalarExt) ? gen.gcd(...this.c) : undefined) as any;
 	}
 
 	evaluate(t: any) {
@@ -1359,21 +1432,7 @@ class polynomialT<T extends coeffOps<T>> implements Polynomial<T> {
 			? sparseEvaluateT(this.c, t, false)
 			: sparseEvaluateTU(this.c, t, false);
 	}
-	deriv() {
-		return new polynomialT(this.c.slice(1).map((v, i) => v.scale(i + 1)));
-	}
-	add(b: T|polynomialT<T>) {
-		return this.dup().selfAdd(b);
-	}
-	sub(b: T|polynomialT<T>) {
-		return this.dup().selfSub(b);
-	}
-	mul(b: polynomialT<T>) {
-		return new polynomialT(sparseMultiplyT(this.c, b.c, false));
-	}
-	div(b: polynomialT<T>) {
-		return this.dup().divmod(b);
-	}
+
 	selfAdd(b: T|polynomialT<T>) {
 		if (b) {
 			if (b instanceof polynomialT) {
@@ -1396,31 +1455,20 @@ class polynomialT<T extends coeffOps<T>> implements Polynomial<T> {
 		}
 		return this;
 	}
-	selfScale(b: number|T) {
-		arrayScaleT(this.c, b);
-	}
-	selfRscale(b: number|T) {
-		arrayRscaleT(this.c, b);
-	}
-	
-	divmod(b: polynomialT<T>) {
-		return new polynomialT(sparseDivModT(this.c, b.c));
-	}
-	pseudoDivmod(b: polynomialT<T>) {
-		return new polynomialT(sparsePseudoDivmodT(this.c, b.c));
-	}
-	syntheticDiv(b: T|rationalRoot<T>): T {
-		return this.isCoeff(b)
-			? sparseSyntheticDivT(this.c, b)
-			: sparseSyntheticDivTR(this.c, b);
-	}
+	selfScale(b: number|T) 			{ arrayScaleT(this.c, b); }
+	selfRscale(b: number|T) 		{ arrayRscaleT(this.c, b); }
+
+	rationalRoots(): rationalRoot<T>[] 					{ return rationalRoots(this); }
+	realRoots(epsilon = defaultEpsilon): realRoot<T>[] 	{ return this.normalise().realRoots(epsilon) as any; }
+	allRoots(epsilon = defaultEpsilon): complexFor<T>[] { return this.normalise().allRoots!(epsilon) as any; }
 
 	normalise(epsilon = defaultEpsilon): PolynomialN<normalized<T>> {
 		let i = this.c.length - 1;
 		if (this.is(hasop('mag'))) {
-			while (i && lessThan(this.c[i].mag(), epsilon))
+			while (i && gen.approx0(this.c[i], epsilon))
 				i--;
-		} else if (this.is(hasop('sign'))) {
+		} else {
+			claim(this.is(hasop('sign')));
 			while (i && this.c[i].sign() === 0)
 				i--;
 		}
@@ -1429,18 +1477,8 @@ class polynomialT<T extends coeffOps<T>> implements Polynomial<T> {
 		return new polynomialNT<T>(this.c.slice(0, i).map(v => v.div(f))) as unknown as PolynomialN<normalized<T>>;
 	}
 
-	rationalRoots(): rationalRoot<T>[] {
-		return rationalRoots(this);
-	}
-
-	realRoots(epsilon = defaultEpsilon): realRoot<T>[] {
-		return this.normalise().realRoots(epsilon) as any;
-	}
-	allRoots(epsilon = defaultEpsilon): complexFor<T>[] {
-		return this.normalise().allRoots!(epsilon) as any;
-	}
-	map<U extends PolyTypes>(func: (c: T, i: number) => U): Polynomial<U> {
-		return Polynomial(sparseClean(this.c.map((c, i) => func(c, i))));
+	map<U extends polyType>(func: (c: T, i: number) => U): Polynomial<U> {
+		return Polynomial(sparseClean(this.c.map(func)));
 	}
 
 	toString(x = 'x', debug = false) {
@@ -1448,7 +1486,7 @@ class polynomialT<T extends coeffOps<T>> implements Polynomial<T> {
 			return this.c.length ? String(this.c[0]) : '0';
 		const c = this.c.slice(0, -1);
 		const s = coefficientString(this.leadCoeff(), c.length, x, debug);
-		if (arrayOf(c, hasop('abs')))
+		if (arrayOf(c, hasop('neg')))
 			return s + scalarPolynomialString(c as any, x, debug);
 		const s2 = polynomialString(c, x, debug);
 		return s2 ? s + ' + ' + s2 : s;
@@ -1463,7 +1501,7 @@ class polynomialT<T extends coeffOps<T>> implements Polynomial<T> {
 class polynomialNT<T extends coeffOps<T>> implements PolynomialN<T> {
 	constructor(public c: T[]) {}
 	is<U extends T>(g: (x: T) => x is U):			this is PolynomialN<U>;
-	is<U extends PolyTypes>(g: (x: any) => x is U):	this is PolynomialN<U>;
+	is<U extends polyType>(g: (x: any) => x is U):	this is PolynomialN<U>;
 	is(g: (x: any) => boolean):						this is PolynomialN<any> { return arrayOf(this.c, g as any); }
 
 	isCoeff(b: any): b is T	{ return arrayOf(this.c, (x: any): x is T => x.constructor === b.constructor); }
@@ -1475,26 +1513,22 @@ class polynomialNT<T extends coeffOps<T>> implements PolynomialN<T> {
 		return new polynomialT([...this.c, x.from(1)]);
 	}
 	degree()	{ return this.c.length; }
-	dup()		{ return new polynomialNT<T>(this.c.slice()); }
-	abs()		{ return this; }
-	sign()		{ return this.c.length ? 1 : 0; }
+	deriv()		{
+		if (hasop('from')(this.c[0]))
+			return new polynomialT<T>([...this.c.slice(1).map((v, i) => v.scale(i + 1)), this.c[0].from(this.c.length)]);
+		return undefined as never;
+	}
+
+	dup()					{ return new polynomialNT<T>(this.c.slice()); }
+	abs()					{ return this; }
+	sign()					{ return this.c.length ? 1 : 0; }
+	mul(b: PolynomialN<T>)	{ return new polynomialNT<T>(sparseMultiplyT(this.c, b.c, true)); }
+	div(b: polynomialNT<T>) { return new polynomialNT<T>(sparseDivMonicT(this.c.slice(), b.c)); }
 
 	evaluate(t: any) {
 		return this.isCoeff(t)
 			? sparseEvaluateT(this.c, t, true)
 			: sparseEvaluateTU(this.c, t, true);
-	}
-
-	deriv() {
-		if (hasop('from')(this.c[0]))
-			return new polynomialT<T>([...this.c.slice(1).map((v, i) => v.scale(i + 1)), this.c[0].from(this.c.length)]);
-		return undefined as never;
-	}
-	mul(b: PolynomialN<T>) {
-		return new polynomialNT<T>(sparseMultiplyT(this.c, b.c, true));
-	}
-	div(b: polynomialNT<T>) {
-		return new polynomialNT<T>(sparseDivMonicT(this.c.slice(), b.c));
 	}
 
 	rationalRoots(): rationalRoot<T>[] {
@@ -1515,11 +1549,12 @@ class polynomialNT<T extends coeffOps<T>> implements PolynomialN<T> {
 			return normPolyComplexRootsT(this.c, this.c[0].from(epsilon)) as complexFor<T>[];
 		return undefined as never;
 	}
+
 	toString(x = 'x', debug = false) {
 		if (this.degree() === 0)
 			return '1';
 		const s = coefficientString(1, this.degree(), x, debug);
-		if (arrayOf(this.c, hasop('abs')))
+		if (arrayOf(this.c, hasop('neg')))
 			return s + scalarPolynomialString(this.c as any, x, debug);
 		const s2 = polynomialString(this.c, x, debug);
 		return s2 ? s + ' + ' + s2 : s;
@@ -1527,16 +1562,171 @@ class polynomialNT<T extends coeffOps<T>> implements PolynomialN<T> {
 	[Symbol.for("debug.description")]() { return this.toString('x', true); }
 }
 
+//-----------------------------------------------------------------------------
+//	Factorization Helpers
+//-----------------------------------------------------------------------------
+
+// modifies p to hold remainder (should be 0)
+export function changeOfBasis<T extends polyType>(p: Polynomial<T>, g: Polynomial<T>): Polynomial<T> {
+	const deg_g = g.degree();
+	const max_k = Math.floor(p.degree() / Math.max(1, deg_g));
+	const q: T[] = [];
+
+	for (let k = 0, pow = g.from(1); p.degree() >= k * deg_g && k <= max_k; ++k, pow = pow.mul(g)) {
+		const qk	= p.div(pow);
+		// The constant term of qk is the coefficient for g(x)^k
+		if (qk.c[0]) {
+			q[k] = qk.c[0];
+			p.selfSub(pow.scale(q[k]));		// Subtract qk * pow from r
+		}
+	}
+	return Polynomial(q);
+}
+
+export function changeOfBasisPower<T extends polyType>(p: Polynomial<T>, g: number): Polynomial<T> {
+	const q: T[] = [];
+	if (g > 0) {
+		const max_k = Math.floor(p.degree() / g);
+		for (let k = 0; k <= max_k; ++k) {
+			const c = p.c[k * g];
+			if (c)
+				q[k] = c;
+		}
+	} else {
+		for (const k in p.c)
+			q[+k * -g] = p.c[k];
+	}
+	return Polynomial(q);
+}
+
+export function powers<T extends polyType & canop<'sign'>>(a: Polynomial<T>|PolynomialN<T>) {
+	const c = a.c;
+	const filt: (i: integer)=>boolean = arrayOf(c, real.is) ? i => c[i] != 0 : i => (c[i] as any).sign() !== 0; 
+	const keys = Object.keys(a.c).map(i => +i as integer).filter(filt);
+	if (!('leadCoeff' in a))
+		keys.push(a.degree() as integer);
+	return keys;
+}
+
 
 function gcdPowers(c: number[], monic: boolean) {
-	return c[1] ? 1 : integer.gcd(...Object.keys(c).map(i => +i as integer).filter(i => c[i] !== 0), ...(monic ? [c.length as integer] : []) );
+	return c.length < 2 || c[1] ? 1 : integer.gcd(...Object.keys(c).map(i => +i as integer).filter(i => c[i] !== 0), ...(monic ? [c.length as integer] : []) );
 }
 function gcdPowersT<T extends hasop<'sign'>>(c: T[], monic: boolean) {
-	return c[1].sign() ? 1 : integer.gcd(...Object.keys(c).map(i => +i as integer).filter(i => c[i].sign() !== 0), ...(monic ? [c.length as integer] : []) );
+	return c.length < 2 || c[1].sign() ? 1 : integer.gcd(...Object.keys(c).map(i => +i as integer).filter(i => c[i].sign() !== 0), ...(monic ? [c.length as integer] : []) );
 }
 function onlyPowers<T>(c: T[], gcd: number) {
 	return Array.from({length: c.length / gcd}, (_, i) => c[i * gcd]);
 }
+
+export function polyGCD<T extends polyType>(a: Polynomial<T>, b: Polynomial<T>) {
+	a = a.dup();
+	b = b.dup();
+
+	while (b.degree() >= 0) {	
+		a.pseudoDivmod(b);
+		const cont = a.content();
+		if (cont)
+			a.selfRscale(cont);
+
+		[a, b] = [b, a];
+	}
+	return a;
+}
+
+// Polynomial Remainder Sequence
+export function PRS<T extends polyType>(a: Polynomial<T>, b: Polynomial<T>) {
+	a = a.dup();
+	b = b.dup();
+	const seq = [a.dup()];
+
+	while (b.degree() >= 0 && seq.length < 128) {	
+		seq.push(b.dup());
+		a.pseudoDivmod(b);
+
+		if (a.degree() > 0) {
+			const cont = a.content();
+			if (cont)
+				a.selfRscale(cont);
+		}
+
+		[a, b] = [b, a];
+	}
+	return seq;
+}
+
+export function squareFreeFactorization<T extends polyType>(f: Polynomial<T>|PolynomialN<T>): Factor<T>[] {
+	const res: Factor<T>[] = [];
+
+	if (f.degree() <= 0)
+		return [{factor: f.unmonic(), multiplicity: 1}];
+
+	let a = f.unmonic().dup();
+
+	let minDeg = 0;
+	for (const i in a.c) {
+		if (!gen.approx0(a.c[i])) {
+			minDeg = +i;
+			break;
+		}
+	}
+	if (minDeg > 0) {
+		claim(a.is(canop('from')));
+		res.push({ factor: a.create([gen.from(a.leadCoeff(), 1)]).shift(1) as Polynomial<T>, multiplicity: minDeg });
+		a = a.shift(-minDeg);
+	}
+
+	const a0	= a.dup();
+	let b		= a.deriv();
+	while (b.degree() >= 0) {	
+		a.pseudoDivmod(b);
+		const cont = a.content();
+		if (cont)
+			a.selfRscale(cont);
+		[a, b] = [b, a];
+	}
+
+	if (a.degree() === 0) {
+		res.push({ factor: a0, multiplicity: 1 });
+		return res;
+	}
+
+	b = a;
+	a = a0.pseudoDivmod(b);
+
+	let scale : T | undefined;
+
+	for (let multiplicity = 1; multiplicity < 256 && a.degree() > 0; multiplicity++) {
+		const a0 = a.dup();
+		const b0 = b.dup();
+
+		while (b.degree() >= 0) {	
+			a.pseudoDivmod(b);
+			const cont = a.content();
+			if (cont)
+				a.selfRscale(cont);
+			[a, b] = [b, a];
+		}
+		
+		const factor	= a0.pseudoDivmod(a);
+		
+		if (factor.degree() > 0) {
+			const cont = factor.content();
+			if (cont) {
+				factor.selfRscale(cont);
+				scale = scale ? gen.mul(scale, cont) : cont;
+			}
+			res.push({ factor, multiplicity });
+		}
+
+		b = b0.pseudoDivmod(a);
+	}
+
+	if (scale)
+		res[0].factor.selfScale(scale);
+	return res;
+}
+
 
 //-----------------------------------------------------------------------------
 //	lagrange root bounds
@@ -1572,48 +1762,51 @@ function sumTop2T<T extends hasop<'add'|'lt', T>>(a: T[]) : T | undefined {
 	return max1.add(max2);
 }
 
-function lagrangeImproved(c: number[] | complex[]): number {
-	const N = c.length;
-	if (arrayOf(c, real.is))
-		return sumTop2(c.map((c, i) => Math.pow(Math.abs(c), 1 / (N - i))));
-	return sumTop2(c.map((c, i) => Math.pow(c.mag(), 1 / (N - i))));
+function getMags<T extends polyType & (canop<'mag'>|canop<'abs'>)>(k: PolynomialN<T>) : (number | hasop<'valueOf'> | hasop<'rpow'|'add'|'lt'>)[] {
+	return	k.is(real.is)		? k.c.map(c => Math.abs(c as number))
+		:	k.is(hasop('mag'))	? k.c.map(c => c.mag()) as any
+		:	k.is(hasop('abs'))	? k.c.map(c => c.abs())
+		:	k.c as any;
 }
 
-function lagrangeImprovedT<T extends complexT<any> | hasop<'mag'|'rpow', T>>(c: T[]) {
-	const N = c.length;
-	return sumTop2T(c.map((c, i) => c.mag().rpow(1, (N - i))));
+function getTerms<T extends polyType & (canop<'mag'>|canop<'abs'>)>(k: PolynomialN<T>) {
+	const mags	= getMags(k);
+	const N		= k.degree();
+	return  arrayOf(mags, hasop('rpow'))
+		? mags.map((c, i) => c.rpow(1, (N - i)))
+		: mags.map((c, i) => Math.pow(Number(c), 1 / (N - i)));
 }
 
-function realBound(c: number[]): real.extent {
-	const N = c.length;
-	const terms = c.map((c, i) => Math.pow(Math.abs(c), 1 / (N - i)));
+
+function complexBound<T extends polyType & (canop<'mag'>|canop<'abs'>)>(k: PolynomialN<T>) {
+	const terms	= getTerms(k);
+	return arrayOf(terms, real.is) ? sumTop2(terms) : sumTop2T(terms);
+}
+
+function realBoundN(k: PolynomialN<number>): real.extent {
+	const N = k.c.length;
+	const terms = k.c.map((c, i) => Math.pow(Math.abs(c), 1 / (N - i)));
 
 	return new real.extent(
-		-sumTop2(terms.filter((x, i) => (i % 2 == 0) === (c[i] > 0))),
-		sumTop2(terms.filter((x, i) => c[i] < 0))
+		-sumTop2(terms.filter((x, i) => (i % 2 == 0) === (k.c[i] > 0))),
+		sumTop2(terms.filter((x, i) => k.c[i] < 0))
 	);
 }
 
 function realBoundT<T extends scalar<T> & hasop<'rpow'>>(k: PolynomialN<T>) : gen.extent<T>;
 function realBoundT<T extends scalar<T>>(k: PolynomialN<T>) : real.extent;
 function realBoundT<T extends scalar<T>>(k: PolynomialN<T>) {
-	const N = k.c.length;
-	if (k.is(hasop('rpow')))
-		return hasRpow(k);
-
-	const terms = k.c.map((c, i) => Math.pow(Math.abs(Number(c)), 1 / (N - i)));
-	return new real.extent(
-		-sumTop2(terms.filter((x, i) => (i % 2 == 0) === (k.c[i].sign() > 0))),
-		sumTop2(terms.filter((x, i) => k.c[i].sign() < 0))
-	);
-
-	function hasRpow(k: PolynomialN<T & hasop<'rpow'>>) {
-		const terms = k.c.map((c, i) => (c.abs() as any).rpow(1, (N - i)));
+	const terms	= getTerms(k);
+	if (arrayOf(terms, real.is)) {
+		return new real.extent(
+			-sumTop2(terms.filter((x, i) => (i % 2 == 0) === (k.c[i].sign() > 0))),
+			sumTop2(terms.filter((x, i) => k.c[i].sign() < 0))
+		);
+	} else {
 		return new gen.extent(
 			sumTop2T(terms.filter((x, i) => (i % 2 == 0) === (k.c[i].sign() > 0))).neg(),
 			sumTop2T(terms.filter((x, i) => k.c[i].sign() < 0))
 		);
-
 	}
 }
 
@@ -1621,7 +1814,7 @@ function realBoundT<T extends scalar<T>>(k: PolynomialN<T>) {
 //	root refinement
 //-----------------------------------------------------------------------------
 
-function bisectRoot(p: Polynomial<number> | PolynomialN<number>, min: number, max: number, threshold: number, maxIter = 10) {
+function bisectRootN(p: Polynomial<number> | PolynomialN<number>, min: number, max: number, threshold: number, maxIter = 10) {
 	let fmin = p.evaluate(min);
 
 	for (let i = 0; i < maxIter && max - min > threshold; i++) {
@@ -1654,7 +1847,7 @@ function bisectRootT<T extends scalar<T>>(p: Polynomial<T> | PolynomialN<T>, min
 	return min.add(max).scale(0.5);
 }
 
-function halley(p: Polynomial<number> | PolynomialN<number>, d1: Polynomial<number>, d2: Polynomial<number>, x: number, maxIter = 10, epsilon = 1e-14) {
+function halleyN(p: Polynomial<number> | PolynomialN<number>, d1: Polynomial<number>, d2: Polynomial<number>, x: number, maxIter = 10, epsilon = 1e-14) {
 	for (let i = 0; i < maxIter; i++) {
 		const f		= p.evaluate(x);
 		const f1	= d1.evaluate(x);
@@ -1669,7 +1862,7 @@ function halley(p: Polynomial<number> | PolynomialN<number>, d1: Polynomial<numb
 	}
 	return x;
 }
-function halleyScalarT<T extends scalar<T>>(p: Polynomial<T> | PolynomialN<T>, d1: Polynomial<T>, d2: Polynomial<T>, x: T, maxIter = 10, threshold?: T) {
+function halleyScalarT<T extends coeffOps<T> & hasop<'sign'|'abs'>>(p: Polynomial<T> | PolynomialN<T>, d1: Polynomial<T>, d2: Polynomial<T>, x: T, maxIter = 10, threshold?: T) {
 	for (let i = 0; i < maxIter; i++) {
 		const f		= p.evaluate(x);
 		const f1	= d1.evaluate(x);
@@ -1686,13 +1879,7 @@ function halleyScalarT<T extends scalar<T>>(p: Polynomial<T> | PolynomialN<T>, d
 	return x;
 }
 
-function halleyT<T extends coeffOps<T>>(p: Polynomial<T> | PolynomialN<T>, d1:Polynomial<T>, d2:Polynomial<T>, x: T, maxIter = 10, threshold?: T) {
-	if (p.degree() < 2)
-		return x;
-
-	if (isScalar(x))
-		return halleyScalarT(p as any, d1 as any, d2 as any, x, maxIter, threshold as any) as unknown as T;
-
+function halleyT<T extends coeffOps<T>>(p: Polynomial<T> | PolynomialN<T>, d1:Polynomial<T>, d2:Polynomial<T>, x: T, maxIter = 10) {
 	for (let i = 0; i < maxIter; i++) {
 		const f		= p.evaluate(x);
 		const f1	= d1.evaluate(x);
@@ -1704,12 +1891,15 @@ function halleyT<T extends coeffOps<T>>(p: Polynomial<T> | PolynomialN<T>, d1:Po
 	return x;
 }
 
-export function refine_roots<T extends PolyTypes>(P: Polynomial<T> | PolynomialN<T>, x: realRoot<T>[], count = 1): realRoot<T>[] {
+export function refine_roots<T extends polyType>(P: Polynomial<T> | PolynomialN<T>, x: realRoot<T>[], count = 1): realRoot<T>[] {
+	if (P.degree() < 2)
+		return x;
+
 	const	d1	= P.deriv();
 	const	d2	= d1.deriv();
-	if (arrayOf(P.c, real.is))
-		return x.map(x => halley(P as any, d1 as any, d2 as any, x as number, count)) as any;
-	return x.map(x => halleyT(P as Polynomial<any>, d1, d2, x, count)) as any;
+
+	const halley = arrayOf(P.c, real.is) ? halleyN : arrayOf(P.c as any, isScalar) ? halleyScalarT : halleyT;
+	return x.map(x => halley(P as any, d1 as any, d2 as any, x as any, count)) as any;
 }
 
 //-----------------------------------------------------------------------------
@@ -1813,7 +2003,7 @@ function normPolyRealRootsN(k: number[], epsilon: number): number[] {
 				const pN = new polynomialN(k);
 				const d1 = pN.deriv();
 				const d2 = d1.deriv();
-				return sturmIsolateIntervalsN(pN).map(i => halley(pN, d1, d2, bisectRoot(pN, i.min, i.max, epsilon)));
+				return sturmIsolateIntervalsN(pN).map(i => halleyN(pN, d1, d2, bisectRootN(pN, i.min, i.max, epsilon)));
 			}
 		}
 	}
@@ -1838,7 +2028,8 @@ function normPolyRealRootsT<T extends scalarExt<T>>(k: T[], epsilon: T): T[] {
 	function checkEven(k: T[]): T[] {
 		const gcd = gcdPowersT(k, true);
 		if (gcd > 1) {
-			const r = normal(onlyPowers(k, gcd));
+			let r = normal(onlyPowers(k, gcd));
+			r = r.map(r => r.rpow(1, gcd));
 			return (gcd % 2) === 0
 				? [...r.map(r => r.neg()).reverse(), ...r]
 				: r;
@@ -1982,7 +2173,7 @@ function sturmIsolateIntervalsN(pN: polynomialN) {
 		return Math.abs(signChangesAt(a) - signChangesAt(b));
 	}
 	
-	const bounds = realBound(pN.c);
+	const bounds = realBoundN(pN);
 	let lower = bounds.min;
 	let upper = bounds.max;
 	let count = countRootsInInterval(lower, upper);
@@ -2308,7 +2499,7 @@ function normPolyComplexRootsT<T extends scalarExt<T> & hasop<'mag'>>(k: T[], ep
 function aberthN(poly: PolynomialN<number> | PolynomialN<complex>, tolerance = 1e-6, maxIterations = 100) {
 	const n			= poly.degree();
 	const dpoly		= poly.deriv();
-	const radius	= lagrangeImproved(poly.c);
+	const radius	= poly.is(real.is) ? complexBound(poly) : complexBound(poly);
 	const roots		= Array.from({length: n}, (_, i) => complex.fromPolar(radius, 2 * Math.PI * i / n));
 
 	for (let iter = 0; iter < maxIterations; iter++) {
@@ -2334,24 +2525,13 @@ function aberthN(poly: PolynomialN<number> | PolynomialN<complex>, tolerance = 1
 }
 
 function aberthT<S extends complexOps<S> & hasop<'lt'|'from'|'mag'>, T extends S & coeffOps<T> & (complexT<S> | hasop<'rpow'>)>(poly: polynomialNT<T>, tolerance?: S, maxIterations = 100) {
-
-	let from: (v: number) => S;
-	let evaluate: (p: any, t: complexT<S>) => complexT<S>;
-
-	if (poly.is(isInstanceMaker(complexT))) {
-		from		= (poly.c[0].r as S).from;
-		evaluate	= (p, t) => p.evaluate(t);
-	} else {
-		from		= poly.c[0].from;
-		evaluate	= (p, t) => p.evaluate(t);
-	}
-
+	const from		= poly.is(isInstanceMaker(complexT)) ? (poly.c[0].r as S).from : poly.c[0].from;
 	const n			= poly.degree();
 	const zero		= from(0);
 	const czero		= complexT<S>(zero, zero);
 	const dpoly 	= poly.deriv();
 
-	const radius	= lagrangeImprovedT(poly.c);
+	const radius	= complexBound(poly);
 	const roots		= Array.from({length: n}, (_, i) => complexT.fromPolar(radius, 2 * Math.PI * i / n));
 
 	tolerance ??= from(1e-6);
@@ -2360,8 +2540,8 @@ function aberthT<S extends complexOps<S> & hasop<'lt'|'from'|'mag'>, T extends S
 		let maxCorrection = zero;
 		for (let i = 0; i < n; i++) {
 			const root		= roots[i];
-			const p_root	= evaluate(poly, root);
-			const dp_root	= evaluate(dpoly, root);
+			const p_root	= poly.evaluate(root);
+			const dp_root	= dpoly.evaluate(root);
 
 			let sum		= czero;
 			for (let j = 0; j < roots.length; j++) {
@@ -2382,84 +2562,7 @@ function aberthT<S extends complexOps<S> & hasop<'lt'|'from'|'mag'>, T extends S
 // Integer/Rational Root Theorem extractor
 //-----------------------------------------------------------------------------
 
-function* rationalDivisorsI(numFactors: number[], denFactors: number[], limit?: rational): Generator<rational> {
-	const numEntries = Array.from(Object.entries(numFactors).map(([i, v]) => [+i, v]));
-	const denEntries = Array.from(Object.entries(denFactors).map(([i, v]) => [+i, v]));
-	const primes = new Set<number>();
-
-	function* backtrackNum(i: number, num: number, den: number): Generator<rational> {
-		if (limit && num * limit.den > den * limit.num)
-			return;
-		if (i === numEntries.length) {
-			yield rational(num, den);
-			return;
-		}
-		const [p, exp] = numEntries[i++];
-		if (primes.has(p)) {
-			yield* backtrackNum(i, num, den);
-		} else {
-			for (let e = 0; e <= exp; e++, num *= p)
-				yield* backtrackNum(i, num, den);
-		}
-	}
-
-	function* backtrackDen(i: number, den: number): Generator<rational> {
-		if (i === denEntries.length) {
-			if (numEntries.length === 0)
-				yield rational(1, den);
-			else
-				yield *backtrackNum(0, 1, den);
-			return;
-		}
-		const [p, exp] = denEntries[i++];
-		yield* backtrackDen(i, den);
-		primes.add(p);
-		for (let e = 1; e <= exp; e++)
-			yield* backtrackDen(i, den *= p);
-	}
-
-	yield *backtrackDen(0, 1);
-}
-function* rationalDivisorsB(numFactors: Map<bigint, number>, denFactors: Map<bigint, number>, limit?: rationalB): Generator<rationalB> {
-	const numEntries = Array.from(numFactors.entries());
-	const denEntries = Array.from(denFactors.entries());
-	const primes = new Set<bigint>();
-
-	function* backtrackNum(i: number, num: bigint, den: bigint): Generator<rationalB> {
-		if (limit && num * limit.den > den * limit.num)
-			return;
-		if (i === numEntries.length) {
-			yield rationalB(num, den);
-			return;
-		}
-		const [p, exp] = numEntries[i++];
-		if (primes.has(p)) {
-			yield* backtrackNum(i, num, den);
-		} else {
-			for (let e = 0; e <= exp; e++, num *= p)
-				yield* backtrackNum(i, num, den);
-		}
-	}
-
-	function* backtrackDen(i: number, den: bigint): Generator<rationalB> {
-		if (i === denEntries.length) {
-			if (numEntries.length === 0)
-				yield rationalB(1n, den);
-			else
-				yield *backtrackNum(0, 1n, den);
-			return;
-		}
-		const [p, exp] = denEntries[i++];
-		yield* backtrackDen(i, den);
-		primes.add(p);
-		for (let e = 1; e <= exp; e++)
-			yield* backtrackDen(i, den *= p);
-	}
-
-	yield *backtrackDen(0, 1n);
-}
-
-function rationalRoots<T extends PolyTypes>(p: Polynomial<T> | PolynomialN<T>) {
+function rationalRoots<T extends polyType & canop<'divmod'>>(p: Polynomial<T> | PolynomialN<T>) {
 	return squareFreeFactorization(p).map(({factor,  multiplicity}) =>
 		Array(multiplicity).fill(squareFreeRationalRoots(integerPolynomial(factor))).flat()
 	).flat().sort((a, b) => a.compare(b));
@@ -2471,31 +2574,57 @@ export function squareFreeRationalRoots<T extends builtinNumber>(pI: Polynomial<
 		: [];
 }
 
+function checkRationalRoot(p: Polynomial<number>, r: rational): [number, number] {
+	let	i		= p.degree();
+	let acc1	= p.c[i];
+	let acc2	= p.c[i];
+	for (let denPow = r.den; i--; denPow *= r.den) {
+		const c = p.c[i] * denPow;
+		acc1 = acc1 *  r.num + c;
+		acc2 = acc2 * -r.num + c;
+	}
+	return [acc1, acc2];
+}
+function checkRationalRootB(p: Polynomial<bigint>, r: rationalB): [bigint, bigint] {
+	let	i		= p.degree();
+	let acc1	= p.c[i];
+	let acc2	= p.c[i];
+	for (let denPow = r.den; i--; denPow *= r.den) {
+		const c = p.c[i] * denPow;
+		acc1 = acc1 *  r.num + c;
+		acc2 = acc2 * -r.num + c;
+	}
+	return [acc1, acc2];
+}
+function checkRationalRootT<T extends rationalOps<T>>(p: Polynomial<T>, r: rationalT<T>): [T, T] {
+	let	i		= p.degree();
+	let acc1	= p.c[i];
+	let acc2	= p.c[i];
+	for (let denPow = r.den; i--; denPow = denPow.mul(r.den)) {
+		const c = p.c[i].mul(denPow);
+		acc1 = acc1.mul(r.num).add(c);
+		acc2 = acc2.mul(r.num).neg().add(c);
+	}
+	return [acc1, acc2];
+}
+
 function squareFreeRationalRootsI(p: Polynomial<number>): rational[] {
 	const roots: rational[] = [];
-
+/* done by squareFree
 	if (p.c[0] === 0) {
 		roots.push(rational(0));
 		p.syntheticDiv(0);
 	}
-
+*/
 	if (p.degree() > 1) {
-		const pFactors	= new factorisationI(Math.abs(p.c[0]) as integer);
-		const qFactors	= new factorisationI(Math.abs(p.leadCoeff()) as integer);
-		const bound 	= rational.from(lagrangeImproved(p.normalise().c));
-
-		for (const r of rationalDivisorsI(pFactors, qFactors, bound)) {
-			let	i		= p.degree();
-			if (i < 2)
+		const num		= Math.abs(p.c[0]), den = Math.abs(p.leadCoeff());
+		const bound 	= complexBound(p.normalise()) * den;
+		for (const n of new factorisationI(num * den as integer).divisors()) {
+			if (n > bound || p.degree() < 2)
 				break;
 
-			let acc1	= p.c[i];
-			let acc2	= p.c[i];
-			for (let denPow = r.den; i--; denPow *= r.den) {
-				const c = p.c[i] * denPow;
-				acc1 = acc1 *  r.num + c;
-				acc2 = acc2 * -r.num + c;
-			}
+			const r = rational(n, den);
+			const [acc1, acc2] = checkRationalRoot(p, r);
 
 			if (acc1 === 0) {
 				roots.push(r);
@@ -2509,7 +2638,7 @@ function squareFreeRationalRootsI(p: Polynomial<number>): rational[] {
 		}
 	}
 	if (p.degree() === 1) {
-		roots.push(rational(-p.c[0], p.c[1]));
+		roots.push(rational(-(p.c[0] ?? 0), p.c[1]));
 		p.c = [0];
 	}
 	return roots;
@@ -2518,29 +2647,21 @@ function squareFreeRationalRootsI(p: Polynomial<number>): rational[] {
 function squareFreeRationalRootsB(p: Polynomial<bigint>): rationalB[] {
 	const roots: rationalB[] = [];
 
+/* done by squareFree
 	if (p.c[0] === 0n) {
 		roots.push(rationalB(0n));
 		p.syntheticDiv(0n);
 	}
-
+*/
 	if (p.degree() > 1) {
-		const pFactors	= new factorisationB(big.abs(p.c[0]));
-		const qFactors	= new factorisationB(big.abs(p.leadCoeff()));
-		const bound 	= realBoundT(p.normalise());
-		const bound2	= rationalB.from(+gen.genmax(gen.neg(bound.min), bound.max));
-
-		for (const r of rationalDivisorsB(pFactors, qFactors, bound2)) {
-			let	i		= p.degree();
-			if (i < 2)
+		const num	= big.abs(p.c[0]), den = big.abs(p.leadCoeff());
+		const bound = complexBound(p.normalise()) * Number(den);
+		for (const n of new factorisationB(num * den).divisors()) {
+			if (n > bound || p.degree() < 2)
 				break;
 
-			let acc1	= p.c[i];
-			let acc2	= p.c[i];
-			for (let denPow = r.den; i--; denPow *= r.den) {
-				const c = p.c[i] * denPow;
-				acc1 = acc1 *  r.num + c;
-				acc2 = acc2 * -r.num + c;
-			}
+			const r = rationalB(n, den);
+			const [acc1, acc2] = checkRationalRootB(p, r);
 
 			if (acc1 === 0n) {
 				roots.push(r);
@@ -2565,14 +2686,14 @@ function squareFreeRationalRootsB(p: Polynomial<bigint>): rationalB[] {
 //-----------------------------------------------------------------------------
 
 export function legendrePolynomial(n: number): Polynomial<number> {
-	let P0 = Polynomial([1]);
+	let P0 = Polynomial<number>([1]);
 	if (n === 0)
 		return P0;
 
-	let P1 = Polynomial([0, 1]);
+	let P1 = Polynomial<number>([0, 1]);
 	for (let k = 2; k <= n; ++k) {
 		P0 = P1;
-		P1 = Polynomial([0, 1]).mul(P1).scale(2 * k - 1).sub(P0.scale(k - 1)).scale(1 / k);
+		P1 = Polynomial<number>([0, 1]).mul(P1).scale(2 * k - 1).sub(P0.scale(k - 1)).scale(1 / k);
 	}
 
 	return P1;

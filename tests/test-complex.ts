@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
-import { expect, test, assert, verify, approxArray, makeApproxArray, sequence } from './test';
+import { expect, test } from './test';
 import complex, {complexT} from '../dist/complex';
 import { parse } from '../dist/string';
 

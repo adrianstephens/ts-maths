@@ -1,15 +1,12 @@
 import { scalar, hasop, canop } from './core';
-import { Polynomial, PolynomialN, PolyTypes, PolyNTypes, coeffOps, sparseClean, integerPolynomial, squareFreeRationalRoots } from './polynomial';
-import { Matrix, makeVec, makeMat, LUDecomposeBareiss, LUDecomposeBareissT, LUSolveBareiss, LUSolveBareissT, bareissOps, computeMinimalPolynomial, permute, copyFillHolesVec, similarityTransform0 } from './linear';
+import { Polynomial, PolynomialN, polyNType, coeffOps, sparseClean, integerPolynomial, squareFreeRationalRoots, WithMultiplicity, Factor, squareFreeFactorization } from './polynomial';
+import { Matrix, makeVec, makeMat,
+	bareissOps, bareissType, permute, invpermute, LUDecomposeBareiss, LUDecomposeBareissN, LUSolveBareissN, LUSolveBareissTranspose,
+	computeMinimalPolynomial, copyFillHolesVec, similarityTransform0, fillHoles } from './linear';
 import real from './real';
-import integer from './integer';
-import rational, { rationalT, canMakeRationalOps } from './rational';
+import rational, { canMakeRationalOps } from './rational';
 import gen, { Mod, ModFactory } from './gen';
 
-export type _Factor<T> = {
-	factor:			T;
-	multiplicity:	number;
-}
 
 export class Extension<T> {
 	constructor(public alpha: Polynomial<Polynomial<T>>, public poly: Polynomial<T>) {}
@@ -19,59 +16,39 @@ export class Extension<T> {
 }
 
 export type MaybeExtension<T>	= Extension<T> | Polynomial<Polynomial<T>>;
-export type Factor<T> 			= _Factor<Polynomial<T>>;
-export type FactorExt<T> 		= _Factor<MaybeExtension<T>>;
+export type FactorExt<T> 		= WithMultiplicity<MaybeExtension<T>>;
 
 export type PolyMod<T>			= Mod<Polynomial<T>> & { shift(n: number): PolyMod<T>; };
 export type PolyModFactory<T>	= (new (v: Polynomial<T>) => PolyMod<T>) & { wrap(p: Polynomial<T>): PolyMod<T> };
 
-export function PolyModFactory<T>(r: Polynomial<T>): PolyModFactory<T> {
+export function PolyModFactory<T extends factorType>(r: Polynomial<T>): PolyModFactory<T> {
+	const zero	= gen.zero(r.leadCoeff());
+	const one	= gen.from(zero, 1);
+	const d		= r.degree();
+
 	class M extends ModFactory(r) {
 		shift(n: number) { return this.fix(this.v.shift(n)); }
-	};
+		/*recip() {
+			const A		= Array.from({length: d}, (_, j) => copyFillHolesVec(this.shift(j).v.c, d, zero));
+			const Amat	= Matrix(A);
+			const {rank, perm} = LUDecomposeBareiss(A);
+			const sol	= LUSolveBareissTranspose(A, Array.from({ length: d }, (_, i) => i === 0 ? one : zero), rank);
+			if (!sol)
+				throw new Error("singular matrix");
+			return this.fixed(this.v.create(invpermute(sol, perm)));
+		}*/
+	}
 	return M as any;
 }
 
-export type factorOps<T>		= coeffOps<T> & hasop<'recip'|'sign'|'from'>;
+export type factorOps<T>		= coeffOps<T> & hasop<'sign'|'from'>;
 export type factorType			= number | factorOps<any>;
 
 //-----------------------------------------------------------------------------
-//	squareFreeFactorization
+//	factorOverQ
 //-----------------------------------------------------------------------------
 
-export function squareFreeFactorization<T>(f0: Polynomial<T>|PolynomialN<T>): Factor<T>[] {
-	const res: Factor<T>[] = [];
-	if (f0.degree() <= 0)
-		return res;
-
-	let w = f0.unmonic().dup();
-	let g = w.deriv();
-
-	g = gen.gcd(w, g);
-	if (g.degree() === 0) {
-		res.push({ factor: w, multiplicity: 1 });
-		return res;
-	}
-	w = w.pseudoDivmod(g);
-
-	for (let multiplicity = 1; multiplicity < 256 && w.degree() > 0; multiplicity++) {
-		const y			= gen.gcd(w, g);
-		const factor	= w.pseudoDivmod(y);
-		
-		if (factor.degree() > 0) {
-			const cont = factor.content();
-			if (cont)
-				factor.selfRscale(cont);
-			res.push({ factor, multiplicity });
-		}
-
-		w = y;
-		g = g.pseudoDivmod(y);
-	}
-	return res;
-}
-
-export function factorOverQ<T extends factorType>(f: Polynomial<T>|PolynomialN<T>) {
+export function factorOverQ<T extends factorType & canop<'divmod'>>(f: Polynomial<T>|PolynomialN<T>) {
 	return squareFreeFactorization(f).map(({factor, multiplicity}) => {
 		const factors: Factor<number>[] = [];
 		const ipoly = integerPolynomial(factor);
@@ -88,7 +65,7 @@ export function factorOverQ<T extends factorType>(f: Polynomial<T>|PolynomialN<T
 }
 
 //-----------------------------------------------------------------------------
-//  Factorization over extension field K
+//	Factorization over extension field K
 //-----------------------------------------------------------------------------
 
 export function matrixMinimalPolynomial<T extends factorType>(M: Matrix<T>): PolynomialN<T> | undefined {
@@ -198,6 +175,7 @@ export function factorOverK<T extends factorType>(f: Polynomial<T>, coeffsToTry:
 
 //-----------------------------------------------------------------------------
 //	Factor Over K_Q
+// maybe Trager/Zassenhaus polynomial factorization algorithm 
 //-----------------------------------------------------------------------------
 
 // Compute E_i matrices for multiplication-by-t^i projected into subspace spanned by ns.
@@ -212,14 +190,14 @@ function computeEis(R: Polynomial<number>, NS: Matrix<number>, NSinv: Matrix<num
 			for (const i in ns) {
 				const bv	= ns[i];
 				const row	= Math.floor(+i / r) * r;
-				const rem	= Polynomial([1]).shift(+i % r + t);
+				const rem	= Polynomial<number>([1]).shift(+i % r + t);
 				rem.divmod(R);
 
 				for (const j in rem.c)
 					B[row + +j] = rem.c[j] * bv;
 			}
 		
-			return LUSolveBareiss(NSinv.c, permute(B, perm), rank) ?? makeVec(NS.cols, 0);
+			return LUSolveBareissN(NSinv.c, permute(B, perm), rank) ?? makeVec(NS.cols, 0);
 		}))
 	);
 }
@@ -275,7 +253,11 @@ export function factorSquareFreeOverK_I(S: Polynomial<Polynomial<number>>, R: Po
 			const root	= Polynomial([factor.c[0]]);
 			const S2	= S.dup();
 			if (S2.syntheticDiv(root).degree() < 0)
-				return [Polynomial([root.neg(), Polynomial([1])])];
+				return [
+					Polynomial([root.neg(), Polynomial([1])]),
+					...factorSquareFreeOverK_I(S2, R)
+				];
+
 			continue;
 		}
 
@@ -286,7 +268,7 @@ export function factorSquareFreeOverK_I(S: Polynomial<Polynomial<number>>, R: Po
 
 		// make T^-1
 		const NSinv	= NS.dup();
-		const { perm: NSperm, rank: NSrank } = LUDecomposeBareiss(NSinv.c);
+		const { perm: NSperm, rank: NSrank } = LUDecomposeBareissN(NSinv.c);
 
 		// build E_i = T^-1 * (multiplication-by-t^i) * T for i=0..dr-1
 		const Ei		= computeEis(R, NS, NSinv, NSperm, NSrank);
@@ -294,7 +276,7 @@ export function factorSquareFreeOverK_I(S: Polynomial<Polynomial<number>>, R: Po
 		// compute M_sub = T^-1 M T
 		const M_sub 	= similarityTransform0(M, NS, NSinv, NSperm, NSrank);
 
-		// build F_{u,i} = M_sub^u * E[i]  where F_{u,i} represents ζ^u t^i
+		// build F_{u,i} = M_sub^u * E[i] where F_{u,i} represents ζ^u t^i
 		const Fmats	= Array<Matrix<number>>(d * r);
 		for (let u = 0, t = M_sub.from(1); u < d; u++, t = t.mul(M_sub)) {
 			for (let i = 0; i < r; i++)
@@ -316,8 +298,8 @@ export function factorSquareFreeOverK_I(S: Polynomial<Polynomial<number>>, R: Po
 			}
 		}
 
-		const {perm, rank}	= LUDecomposeBareiss(eqRows);
-		const sol			= LUSolveBareiss(eqRows, permute(eqB, perm), rank);
+		const {perm, rank}	= LUDecomposeBareissN(eqRows);
+		const sol			= LUSolveBareissN(eqRows, permute(eqB, perm), rank);
 		if (!sol)
 			break;
 
@@ -332,8 +314,7 @@ export function factorSquareFreeOverK_I(S: Polynomial<Polynomial<number>>, R: Po
 		if (rem.v.degree() < 0 && quot.degree() >= S.degree() - 1) {
 			// Check if quotient and alpha both live in K (degree 0 in ζ), or if p(ζ) matches R(t)
 			if (R.eq(factor) || (alpha.degree() === 0 && quot.c.every(i => i.v.degree() <= 0))) {
-				const x	= Polynomial([0, 1]);
-				const λ	= alpha.map(i => i.v).evaluate(x);
+				const λ	= alpha.map(i => i.v).evaluate(Polynomial([0, 1]));
 
 				// Recursively factor the linear factor and its cofactor
 				const S1 = Polynomial([λ.neg(), Polynomial([1])]);
@@ -341,15 +322,6 @@ export function factorSquareFreeOverK_I(S: Polynomial<Polynomial<number>>, R: Po
 					...factorSquareFreeOverK_I(S1, R),
 					...factorSquareFreeOverK_I(S.div(S1), R)
 				];
-/*
-				results.push(Polynomial([λ.neg(), Polynomial([1])]));
-
-				if (quot.c.every(i => i.v.c.every(j => j.v.degree() <= 0)))
-					results.push(quot.map(i => i.v.map(j => j.v.c[0])));
-				else
-					results.push({ alpha: quot.map(i => i.v.map(j => j.v).evaluate(x)), poly: factor });
-				continue;
-				*/
 			}
 			// Otherwise, this is an extension factor: return as Extension
 			return [new Extension(alpha.map(c => c.v), factor)];
@@ -364,7 +336,7 @@ export function factorSquareFreeOverK_I(S: Polynomial<Polynomial<number>>, R: Po
 // Public API: factor a polynomial S over K = Q[t]/(R).
 export function factorOverK_I(S: Polynomial<Polynomial<number>>, R: Polynomial<number>): FactorExt<number>[] {
 	const sfR	= squareFreeFactorization(R);
-	const Rrad	= sfR.length === 0 ? R.dup() : sfR.reduce((acc, f) => acc.mul(f.factor), Polynomial([1]));
+	const Rrad	= sfR.length === 0 ? R.dup() : sfR.reduce((acc, f) => acc.mul(f.factor), Polynomial<number>([1]));
 	const sfS	= squareFreeFactorization(S);
 	const result = [];
 
@@ -394,6 +366,8 @@ export function factorSquareFreeOverK_Q(S: Polynomial<Polynomial<rational>>, R: 
 // Wrapper over factorOverK_I: converts to integers, factors, then converts back.
 export function factorOverK_Q(S: Polynomial<Polynomial<rational>>, R: Polynomial<rational>): FactorExt<rational>[] {
 //	const den = real.lcm(...S.c.map(c => c.c.map(c => c.den)).flat(), ...R.c.map(c => c.den));
+	if (!S || S.degree() < 0)
+		return [];
 	return factorOverK_I(
 		S.map(c => integerPolynomial(c)),
 		integerPolynomial(R)
@@ -402,59 +376,60 @@ export function factorOverK_Q(S: Polynomial<Polynomial<rational>>, R: Polynomial
 
 //-----------------------------------------------------------------------------
 //	Interpolation polynomials
+//	(monomial basis) from points (x,y)
 //-----------------------------------------------------------------------------
 
-// interpolate polynomial (monomial basis) from points (x,y)
-function interpolateN(points: [number, number][]): Polynomial<number> {
-	const res = Polynomial([0]);
-	for (const i of points) {
-		// basis polynomial Li with value 1 at xi and 0 at others
-		let L		= Polynomial([1]);
-		let denom	= 1;
-		for (const j of points) {
-			if (j === i)
-				break;
-			if (i[0] !== j[0]) {
-				L		= L.mul(Polynomial([-j[0], 1]));
-				denom	*= i[0] - j[0];
-			}
-		}
-		if (Math.abs(denom) > 1e-18)
-			res.selfAdd(L.scale(i[1] / denom));
-	}
-	return res;
-}
-
-function interpolateT<T extends coeffOps<T> & hasop<'sign'>>(points: [T, T][], one: T): Polynomial<T> {
-	const res = Polynomial<T>([one.scale(0)]);
-	for (const i of points) {
-		// basis polynomial Li with value 1 at xi and 0 at others
-		let L		= Polynomial([one]);
-		let denom	= one;
-		for (const j of points) {
-			if (j === i)
-				break;
-			const d = i[0].sub(j[0]);
-			if (d.sign()) {
-				L		= L.mul(Polynomial([j[0].neg(), one]));
-				denom	= denom.mul(d);
-			}
-		}
-		res.selfAdd(L.scale(i[1].div(denom)));
-	}
-	return res;
-}
-
-export function interpolate<T extends PolyNTypes>(points: [T, T][], one?: T): Polynomial<T> {
+export function interpolate<T extends polyNType>(points: [T, T][], _one?: T): Polynomial<T> {
 	if (points.length === 0)
 		return Polynomial<T>([]);
-	if (typeof points[0][0] === 'number')
-		return interpolateN(points as [number, number][]) as any;
-	
-	if (!one && hasop('from')(points[0][0]))
-		one = points[0][0].from(1);
 
-	return interpolateT(points as [any, any][], one);
+	if (typeof points[0][0] === 'number')
+		return forN(points as [number, number][]) as any;
+	
+	return forT(points as [any, any][]);
+
+	function forN(points: [number, number][]): Polynomial<number> {
+		const res = Polynomial<number>([0]);
+		for (const i of points) {
+			// basis polynomial Li with value 1 at xi and 0 at others
+			let L		= Polynomial<number>([1]);
+			let denom	= 1;
+			for (const j of points) {
+				if (j === i)
+					break;
+				if (i[0] !== j[0]) {
+					L		= L.mul(Polynomial([-j[0], 1]));
+					denom	*= i[0] - j[0];
+				}
+			}
+			if (Math.abs(denom) > 1e-18)
+				res.selfAdd(L.scale(i[1] / denom));
+		}
+		return res;
+	}
+
+	function forT<T extends coeffOps<T> & hasop<'sign'|'from'>>(points: [T, T][]): Polynomial<T> {
+		const one = _one ? _one : points[0][0].from(1);
+		const res = Polynomial<T>([one.scale(0)]);
+		
+		for (const i of points) {
+			// basis polynomial Li with value 1 at xi and 0 at others
+			let L		= Polynomial([one]);
+			let denom	= one;
+			for (const j of points) {
+				if (j === i)
+					break;
+				const d = i[0].sub(j[0]);
+				if (d.sign()) {
+					L		= L.mul(Polynomial([j[0].neg(), one]));
+					denom	= denom.mul(d);
+				}
+			}
+			res.selfAdd(L.scale(i[1].div(denom)));
+		}
+		return res;
+	}
+
 }
 
 //-----------------------------------------------------------------------------
@@ -463,27 +438,21 @@ export function interpolate<T extends PolyNTypes>(points: [T, T][], one?: T): Po
 
 export function sylvesterMatrix<T>(polys: Polynomial<T>[], zero: T) {
 	const size = polys.reduce((a, b) => a + b.degree(), 0);
-	if (size === 0 || polys.length < 2)
-		return [] as T[][];
+	const M: T[][] = [];
 
-	const M = makeMat(size, (polys.length - 1) * size, zero);
-
-	let rowOffset = 0;
-	for (const p of polys) {
-		const blockRows = size - p.degree();
-		for (let r = 0; r < blockRows; r++) {
-			const row = M[rowOffset + r];
-			for (const k in p.c)
-				row[r + +k] = p.c[k];
+	if (size > 0 && polys.length > 1) {
+		for (const p of polys) {
+			const blockRows = size - p.degree();
+			for (let r = 0; r < blockRows; r++)
+				M.push(p.shift(r).c);
 		}
-		rowOffset += blockRows;
+		fillHoles(M, size, zero);
 	}
 	return M;
 }
 
 
-// Generic wrapper for resultant: dispatch to numeric or generic variant
-export function resultant<T extends PolyNTypes & canop<'from'>>(p: Polynomial<T>, q: Polynomial<T>): T|undefined {
+export function resultant<T extends bareissType & canop<'from'|'neg'>>(p: Polynomial<T>, q: Polynomial<T>): T|undefined {
 	const pd = p.degree();
 	const qd = q.degree();
 
@@ -493,13 +462,13 @@ export function resultant<T extends PolyNTypes & canop<'from'>>(p: Polynomial<T>
 			return gen.from(lead, 1);
 		const M = sylvesterMatrix([p, q], gen.from(lead, 0));
 		const n = M.length;
-		const { swaps } = real.is(lead) ? LUDecomposeBareiss(M as number[][]) : LUDecomposeBareissT(M as any);
+		const { swaps } = LUDecomposeBareiss(M);
 		return gen.negate(M[n - 1][n - 1], !!(swaps & 1));
 	}
 }
 
 // discriminant = (-1)^{n(n-1)/2} * (1/leadCoeff) * resultant(p, p')
-export function discriminant<T extends number | scalar<any>>(p: Polynomial<T>): T|undefined {
+export function discriminant<T extends factorType>(p: Polynomial<T>): T|undefined {
 	const	n	= p.degree();
 	if (n > 0) {
 		const	R	= resultant(p, p.deriv());
@@ -551,7 +520,7 @@ export function vietasFormulas<T extends scalar<T>>(poly: Polynomial<T>, roots: 
 
 		generateAndAccumulate(0, 0);
 
-		// σₖ = (-1)^{k+1} × c_k  (alternating signs)
+		// σₖ = (-1)^{k+1} × c_k (alternating signs)
 		const ck = poly.c[k - 1];
 		equations.push((k % 2 === 0) ? sigma.sub(ck) : sigma.add(ck));
 	}
@@ -560,139 +529,84 @@ export function vietasFormulas<T extends scalar<T>>(poly: Polynomial<T>, roots: 
 }
 
 //-----------------------------------------------------------------------------
-// Partial-fraction helper (numeric, simple case)
+// Partial fraction decomposition for one-variable rational functions
+//	returns an array of terms { root, residue } such that R(x)/Q(x) = sum(residue / (x - root))
 //-----------------------------------------------------------------------------
-/**
- * Partial-fraction decomposition for one-variable rational functions with numeric coefficients when the denominator has only distinct real linear factors.
- * Returns the polynomial part and an array of terms { root, residue } such that
- *
- *   P(x)/Q(x) = polyPart(x) + sum_r residue_r / (x - root_r)
- *
- * Returns `undefined` when the denominator is not separable into distinct real linear factors or when numeric roots cannot be obtained.
- */
 
-type Term<T extends PolyTypes> = {
-	root:		T;
-	residue:	T;
+type FactorTerms<T> = {
+	factor:		T;
+	numerators:	T[];
 }
 
-export function partialFractions(r: rationalT<Polynomial<number>>): { polyPart: Polynomial<number>; terms: Term<number>[] } | undefined {
-	if (r.den.degree() <= 0)
-		return undefined;
+// P is numerator, Q is divisor
+export function partialFractionsReal(P: Polynomial<number>, Q: Polynomial<number>) {
+	const R			= P.dup();
+	P				= R.divmod(Q);
 
-	const rem		= r.num.dup();
-	const _polyPart	= rem.divmod(r.den);
-	const roots		= r.den.realRoots();
-	if (!roots || roots.length !== r.den.degree())
-		return undefined;
-
-	const terms: { root: number; residue: number }[] = [];
-
-	const dden		= r.den.deriv();
+	const terms: FactorTerms<number>[] = [];
+	const roots		= Q.realRoots();
+	const Qd		= Q.deriv();
 	for (const r of roots) {
-		const denomDer = dden.evaluate(r);
-		if (Math.abs(denomDer) < 1e-12)
-			return undefined;
-		terms.push({ root: r, residue: rem.evaluate(r) / denomDer });
+		const rd = Qd.evaluate(r);
+		if (Math.abs(rd) < 1e-12)
+			break;
+		terms.push({ factor: r, numerators: [ R.evaluate(r) / rd ] });
 	}
-	return { polyPart: _polyPart, terms };
+	return {polyPart: P, terms };
 }
 
-type TermT<T extends scalar<T>> = {
-	factor: Polynomial<T>;
-	order: number;
-	numer: Polynomial<T>
-};
+// P is numerator, Q is divisor
+export function partialFractions<T extends factorType>(P: Polynomial<T>, Q: Polynomial<T>) {
+	const R			= P.dup();
+	P				= R.divmod(Q);
 
+	const factors	= Q.is(real.is) ? factorOverQ(Q) as Factor<T>[] : squareFreeFactorization(Q);
 
-// Generic exact partial-fraction decomposition using maths primitives.
-// Decomposes numer/denom over scalar type T into polynomial part and partial-fraction terms with polynomial numerators for each factor power.
-export function partialFractionsT<T extends scalar<T> & hasop<'recip'>>(r: rationalT<Polynomial<T>>): { polyPart: Polynomial<T>; terms: TermT<T>[] } | undefined {
-	if (r.den.degree() <= 0)
-		return undefined;
-
-	const rem		= r.num.dup();
-	const _polyPart	= rem.divmod(r.den);
-	const factors	= squareFreeFactorization(r.den);
-	const zero		= r.den.c[0].from(0);
-
+	// Build the system: each unknown is a coefficient of x^t in the numerator for f_i^k
 	const A: T[][] = [];
 
 	for (const {factor, multiplicity} of factors) {
 		const d = factor.degree();
-		for (let k = 1; k <= multiplicity; k++) {
-			const fPower		= gen.ipow(factor, k);
-			const denomWithout	= r.den.scale(fPower.leadCoeff()).divmod(fPower);
-			for (let c = 0; c < d; c++) {
-				// multiply by x^c and apply scaling: shift coefficients
-				A.push(denomWithout.shift(c).c);
-			}
+		let comp	= Q;//.div(gen.ipow(factor, order)); // Q(x)/f_i(x)^order
+		for (let order = 1; order <= multiplicity; order++) {
+			comp = comp.div(factor); // Q(x)/f_i(x)^order
+			for (let t = 0; t < d; t++)
+				A.push(comp.shift(t).c);
 		}
 	}
 
-	// solve A * x = b over T using Bareiss routines
-	const { perm, rank } = LUDecomposeBareissT(A);
-	const solVec = LUSolveBareissT(A, permute(rem.c, perm), rank);
-	if (!solVec)
-		return undefined;
 
-	// map back to polynomial numerators, using original non-monic factors
-	const terms: TermT<T>[] = [];
-	let idx = 0;
-	for (const {factor, multiplicity} of factors) {
-		const d = factor.degree();
-		for (let k = 1; k <= multiplicity; k++) {
-			const numer = Polynomial(Array.from({ length: d }, () => solVec[idx++] ?? zero));
-			if (numer.c.some(c => c.sign() !== 0))
-				terms.push({ factor, order: k, numer });
+	// solve A * x = R
+	const zero		= gen.zero(Q.c[0]);
+	fillHoles(A, A.length, zero);
+
+//	const Amat = Matrix(A);
+
+	const { rank, perm } = LUDecomposeBareiss(A);
+	let sol = LUSolveBareissTranspose(A, copyFillHolesVec(R.c, Q.degree(), zero), rank);
+
+	const terms: FactorTerms<Polynomial<T>>[] = [];
+
+	if (sol) {
+		sol = permute(sol, perm);
+
+		// map back to polynomial numerators, using original non-monic factors
+		let offset = 0;
+		for (const {factor, multiplicity} of factors) {
+			const d = factor.degree();
+			terms.push({ factor, numerators: Array.from({length: multiplicity}, (_, i) => Polynomial(sol.slice(offset + i * d, offset + (i + 1) * d))) });
+			offset += d * multiplicity;
 		}
 	}
-	return { polyPart: _polyPart, terms };
-}
-
-// modifies r
-export function partialPower<T extends scalar<T> & hasop<'recip'>>(r: rationalT<Polynomial<T>>): number {
-	// try substitution when denominator is a polynomial in x^d and numerator matches du/dx pattern
-	const degs = Object.keys(r.den.c).map(i => +i as integer).filter(i => r.den.c[i].sign() !== 0);
-		
-	if (degs.length > 0) {
-		const g = integer.gcd(...degs);
-		if (g >= 2) {
-			// try smallest divisor >1
-			for (let d = 2; d <= g; d++) {
-				if (g % d)
-					continue;
-				// check numerator is single-term at power d-1
-				if (r.num.c.every((c, i) => (i === d - 1) === (c.sign() !== 0))) {
-					const k = r.num.c[d - 1];
-					const reduceDen: T[] = [];
-					degs.filter(i => (i % d) === 0).forEach(i => reduceDen[i / d] = r.den.c[i]);
-					r.num = Polynomial([k.div(k.from(d))]);
-					r.den = Polynomial(reduceDen);
-					return d;
-/*
-					const res = partialFractionsT({
-						num: Polynomial([k.div(k.from(d))]),
-						den: Polynomial(reduceDen)
-					});
-					if (res)
-						return { ...res, power: d };
-*/
-				}
-			}
-		}
-	}
-	return 1;
+	return {polyPart: P, terms};
 }
 
 
 //-----------------------------------------------------------------------------
-//  eigenvalues
+//	eigenvalues - exact eigensolver using characteristic polynomial factorization
+//	returns eigenspaces with their minimal polynomials and exact rational eigenvectors
+//	for an eigenvalue λ that is a root of factor f(x), all eigenvectors span the nullspace of f(M)
 //-----------------------------------------------------------------------------
-
-// Exact eigensolver using characteristic polynomial factorization.
-// Returns eigenspaces with their minimal polynomials and exact rational eigenvectors.
-// For an eigenvalue λ that is a root of factor f(x), all eigenvectors span the nullspace of f(M).
 
 export function eigenVectorForPolynomial<T extends bareissOps<T> & hasop<'from'>>(A: T[][], eigenvalue: Polynomial<T>) {
 	return eigenvalue.evaluate(Matrix(A)).nullspace();

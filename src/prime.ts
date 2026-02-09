@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-this-alias */
 
+import { Heap, compare } from './core';
 import integer from './integer';
 import big from './big';
 
@@ -95,56 +96,10 @@ function pollardRhoBrentI(n: integer, f: (x: number) => number, y: number): inte
 	return g === 1 ? n : g;
 }
 
-// Recursively factor n into prime factors
-/*
-export function factorInt(n: number): number[] {
-	n		= Math.abs(n);
-	const out: number[] = [];
-
-	for (const p of smallPrimes) {
-		let count = 0;
-		while (n % p === 0) {
-			n /= p;
-			count++;
-		}
-		if (count)
-			out[p] = count;
-	}
-
-	if (n === 1)
-		return out;
-
-	const stack: number[] = [n];
-	while (stack.length) {
-		const m = stack.pop()!;
-		let factor = MillerRabin(m);
-		if (factor) {
-			if (factor === 1) {
-				for (let attempt = 0; attempt < 10; attempt++) {
-					const c	= Math.random() * (m - 1) + 1;
-					// f(x) = x^2 + c mod n
-					factor	= pollardRhoBrent(m, (x: number) => (x * x + c) % m, Math.random() * m);
-					if (factor < m)
-						break;
-				}
-			}
-			if (factor < m) {
-				stack.push(factor, m / factor);
-				continue;
-			}
-		}
-
-		// failed to factor further; treat as prime (probabilistic)
-		out[m] = (out[m] ?? 0) + 1;
-	}
-
-	return out;
-}
-*/
-export class factorisationI extends Array<integer> {
-	constructor(n: integer | integer[]) {
-		if (Array.isArray(n)) {
-			super(...n);
+export class factorisationI extends Map<integer, number> {
+	constructor(n: integer | Iterable<[integer, number]>) {
+		if (typeof n !== 'number') {
+			super(n);
 			return;
 		}
 		super();
@@ -159,7 +114,7 @@ export class factorisationI extends Array<integer> {
 				count++;
 			}
 			if (count)
-				this[p] = count as integer;
+				this.set(p, count);
 		}
 
 		if (n <= 1)
@@ -186,63 +141,72 @@ export class factorisationI extends Array<integer> {
 			}
 
 			// failed to factor further; treat as prime (probabilistic)
-			this[m] = (this[m] ?? 0) + 1 as integer;
+			this.set(m, (this.get(m) ?? 0) + 1);
 		}
 	}
-
 	dup(): factorisationI {
-		return new factorisationI(this);
+		return new factorisationI(this.entries());
 	}
 
-	*divisors(limit?: number): Generator<integer> {
-		const factors = this;
-		const keys = Object.keys(this);
-		function* backtrack(i: number, current: number): Generator<integer> {
-			if (limit && current > limit)
-				return;
-			if (i === keys.length) {
-				yield current as integer;
-				return;
+	value() {
+		let total = 1;
+		this.forEach((exp, prime) => { total *= Math.pow(prime, exp); });
+		return total;
+	}
+
+	*divisors(): Generator<integer> {
+		const primeList	= Array.from(this.keys());
+		const seen		= new Set<string>();
+		const heap		= new Heap<[number, number[]]>((a, b) => a[0] - b[0]);
+
+		heap.push([1, Array(primeList.length).fill(0)]);
+
+		while (heap.length > 0) {
+			const [value, exponents] = heap.pop()!;
+			yield value as integer;
+
+			// Generate next candidates by incrementing each prime's exponent
+			for (let i = 0; i < primeList.length; i++) {
+				const prime = primeList[i];
+				if (exponents[i] < this.get(prime)!) {
+					const next = [...exponents];
+					next[i]++;
+					const key = next.join(',');
+					if (!seen.has(key)) {
+						seen.add(key);
+						heap.push([value * prime, next]);
+					}
+				}
 			}
-			const p		= Number(keys[i]);
-			const exp	= factors[p];
-			for (let e = 0; e <= exp; e++, current *= p)
-				yield* backtrack(i + 1, current);
 		}
-		if (keys.length === 0)
-			yield 1 as integer;
-		else
-			yield *backtrack(0, 1);
 	}
 
 	selfMul(other: factorisationI|integer): factorisationI {
 		if (typeof other === 'number') {
-			for (const i in this) {
-				const p = Number(i);
+			for (const p of this.keys()) {
 				while (other % p === 0) {
-					++this[p];
+					this.set(p, this.get(p)! + 1);
 					other = other / p as integer;
 				}
 			}
 			other = new factorisationI(other);
 		}
-		for (const p in other)
-			this[p] = (this[p] ?? 0) + other[p] as integer;
+		for (const [p, exp] of other.entries())
+			this.set(p, (this.get(p) ?? 0) + exp);
 		return this;
 	}
 	selfDiv(other: factorisationI|integer): factorisationI {
 		if (typeof other === 'number') {
-			for (const i in this) {
-				const p = Number(i);
+			for (const p of this.keys()) {
 				while (other % p === 0) {
-					--this[p];
+					this.set(p, this.get(p)! - 1);
 					other = other / p as integer;
 				}
 			}
 			other = new factorisationI(other);
 		}
-		for (const p in other)
-			this[p] = (this[p] ?? 0) - other[p] as integer;
+		for (const [p, exp] of other.entries())
+			this.set(p, (this.get(p) ?? 0) - exp);
 		return this;
 	}
 	mul(other: factorisationI|integer): factorisationI {
@@ -252,7 +216,7 @@ export class factorisationI extends Array<integer> {
 		return this.dup().selfDiv(other);
 	}
 	pow(exp: integer): factorisationI {
-		return new factorisationI(this.map(f => f * exp as integer));
+		return new factorisationI(Array.from(this.entries(), ([p, e]) => [p, e * exp]));
 	}
 }
 
@@ -393,55 +357,7 @@ function pollardRhoBrentB(n: bigint, f: (x: bigint) => bigint, y: bigint): bigin
 	}
 	return g === 1n ? n : g;
 }
-/*
-// Recursively factor n into prime factors
-export function factorBigInt(n: bigint): Map<bigint, number> {
-	const out	= new Map<bigint, number>();
-	n			= Big.abs(n);
 
-	for (const i of smallPrimes) {
-		const	p		= BigInt(i);
-		let		count	= 0;
-		while (n % p === 0n) {
-			n /= p;
-			count++;
-		}
-		if (count)
-			out.set(p, count);
-	}
-
-	if (n === 1n)
-		return out;
-
-	const stack: bigint[] = [n];
-	while (stack.length) {
-		const m = stack.pop()!;
-		let factor = MillerRabinB(m, m < (1n << 64n) ? MR64B : makeWitnesses(m));
-		if (factor) {
-			if (factor === 1n) {
-				const bits	= m.toString(2).length;
-				for (let attempt = 0; attempt < 10; attempt++) {
-					const c	= Big.random(bits) % (m - 1n) + 1n;
-					//factor	= pollardRhoOnce(m, c);
-					// f(x) = x^2 + c mod n
-					factor	= pollardRhoBrentB(m, (x: bigint) => (x * x + c) % m, Big.random(bits) % m);
-					if (factor < m)
-						break;
-				}
-			}
-			if (factor < m) {
-				stack.push(factor, m / factor);
-				continue;
-			}
-		}
-
-		// failed to factor further; treat as prime (probabilistic)
-		out.set(m, (out.get(m) || 0) + 1);
-	}
-
-	return out;
-}
-*/
 export class factorisationB extends Map<bigint, number> {
 	constructor(n: bigint| Iterable<[bigint, number]>) {
 		if (typeof n !== 'bigint') {
@@ -490,32 +406,46 @@ export class factorisationB extends Map<bigint, number> {
 			}
 
 			// failed to factor further; treat as prime (probabilistic)
-			this.set(m, (this.get(m) || 0) + 1);
+			this.set(m, (this.get(m) ?? 0) + 1);
 		}
 	}
 	dup(): factorisationB {
 		return new factorisationB(this.entries());
 	}
-	*divisors(limit?: bigint): Generator<bigint> {
-		const entries = Array.from(this.entries());
 
-		function* backtrack(i: number, current: bigint): Generator<bigint> {
-			if (limit && current > limit)
-				return;
-			if (i === entries.length) {
-				yield current;
-				return;
-			}
-			const [p, exp] = entries[i];
-			for (let e = 0; e <= exp; e++, current *= p)
-				yield* backtrack(i + 1, current);
-		}
-		if (entries.length === 0)
-			yield 1n;
-		else
-			yield *backtrack(0, 1n);
+	value() {
+		let total = 1n;
+		this.forEach((exp, prime) => { total *= prime ** BigInt(exp); });
+		return total;
 	}
-	
+
+	*divisors(): Generator<bigint> {
+		const primeList	= Array.from(this.keys());
+		const seen		= new Set<string>();
+		const heap		= new Heap<[bigint, number[]]>((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+
+		heap.push([1n, Array(primeList.length).fill(0)]);
+
+		while (heap.length > 0) {
+			const [value, exponents] = heap.pop()!;
+			yield value as bigint;
+
+			// Generate next candidates by incrementing each prime's exponent
+			for (let i = 0; i < primeList.length; i++) {
+				const prime = primeList[i];
+				if (exponents[i] < this.get(prime)!) {
+					const next = [...exponents];
+					next[i]++;
+					const key = next.join(',');
+					if (!seen.has(key)) {
+						seen.add(key);
+						heap.push([value * prime, next]);
+					}
+				}
+			}
+		}
+	}
+
 	selfMul(other: factorisationB|bigint): factorisationB {
 		if (typeof other === 'bigint') {
 			for (const p of this.keys()) {

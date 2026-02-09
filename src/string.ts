@@ -147,6 +147,10 @@ export function verticalArray(array: string[], style: VerticalStyle): string {
 
 }
 
+export function maybeParentheses(s: string) {
+	return s.includes(' ') ? `(${s})` : s;
+}
+
 //-----------------------------------------------------------------------------
 // parser
 //-----------------------------------------------------------------------------

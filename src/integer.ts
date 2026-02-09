@@ -103,6 +103,13 @@ export const integer = {
 	lcm(...x: integer[]) {
 		return x.reduce((a, b) => (a / integer.gcd(a, b)) * b as integer, 1 as integer);
 	},
+
+	bitCount(n: integer) {
+		n = n - ((n >> 1) & 0x55555555) as integer;
+		n = (n & 0x33333333) + ((n >> 2) & 0x33333333) as integer;
+		return ((n + (n >> 4) & 0xF0F0F0F) * 0x1010101) >> 24 as integer;
+	}
+
 };
 
 export default integer;

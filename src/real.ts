@@ -1,10 +1,10 @@
-import {Operators, scalar, powerOps} from "./core";
+import { Operators } from "./core";
 import integer from "./integer";
 
 //-----------------------------------------------------------------------------
 // number
 //-----------------------------------------------------------------------------
-
+/*
 class _real implements scalar<_real>, powerOps<_real> {
 	constructor(public value: number) {}
 	dup(): 				real	{ return real(this.value); }
@@ -32,7 +32,7 @@ class _real implements scalar<_real>, powerOps<_real> {
 	valueOf():			number	{ return this.value; }
 	toString()					{ return this.value.toString(); }
 }
-
+*/
 class _extent {
 	static fromCentreExtent(centre: number, size: number) {
 		const half = size * 0.5;
@@ -77,9 +77,10 @@ class _extent {
 }
 
 export const real = Object.assign(
-	function (value: number) {
-		return new _real(value);
-	}, {
+	//function (value: number) {
+	//	return new _real(value);
+	//},
+	{
 	func(name, args) {
 		const fn = (Math as unknown as Record<string, (...args: number[]) => number>)[name];
 		return fn ? fn(...args) : undefined;
@@ -108,20 +109,21 @@ export const real = Object.assign(
 	lt(a, b) 	{ return a < b; },
 	} as Operators<number>, {
 
-	is(x: any): x is number {
-		return typeof x === 'number';
-	},
-	
+	is(x: any): x is number { return typeof x === 'number'; },
+
+	compare(a: number, b: number)	{ return a - b; },
+	shift(x: number, n: number)		{ return n > 0 ? x << n : x >> -n; },
+	sign(a: number) 				{ return a === 0 ? 0 : a < 0 ? -1 : 1; },
+	abs(a: number) 					{ return a < 0 ? -a : a; },
+	max(...values: number[])		{ return values.reduce((a, b) => a < b ? b : a);},
+	min(...values: number[])		{ return values.reduce((a, b) => a < b ? a : b);},
+	copySign(a: number, b: number)	{ return a < 0 === b < 0 ? a : -a; },
+	negate(a: number, b: boolean)	{ return b ? -a : a; },
+
 	approx(x: number, y: number, epsilon = Number.EPSILON) {
 		return Math.abs(x - y) < epsilon;
 	},
 
-	copySign(a: number, b: number) {
-		return b < 0 ? -Math.abs(a) : Math.abs(a);
-	},
-	negate(a: number, b: boolean) {
-		return b ? -a : a;
-	},
 	gcd(...values: number[]) {
 		let a = 0;
 		for (let b of values) {
@@ -214,8 +216,8 @@ export const real = Object.assign(
 	extent: _extent
 });
 
-real.prototype = _real.prototype;
-export type real = _real;
+//real.prototype = _real.prototype;
+//export type real = _real;
 export default real;
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace real {

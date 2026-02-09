@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { expect, test, assert, verify, approxArray, makeApproxArray, sequence } from './test';
 import rational from '../dist/rational';
+import integer from '../dist/integer';
 import { parse } from '../dist/string';
 
 test('rational arithmetic', () => {

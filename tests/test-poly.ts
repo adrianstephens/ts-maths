@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
-import { expect, test, assert, verify, approxArray, makeApproxArray, sequence } from './test';
+import { sequence } from '../dist/core';
+import { expect, test, assert, verify, approxArray, makeApproxArray } from './test';
 import { Polynomial, PolynomialN, legendreTable } from '../dist/polynomial';
 import {rational, rationalB} from '../dist/rational';
 import big from '../../big/dist/index';

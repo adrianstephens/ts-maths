@@ -3,6 +3,7 @@ import { factorisationB } from '../src/prime';
 
 const toBI = (n: number) => BigInt(n);
 
+
 test('pollard: basic composites and factoring', () => {
 	const composites = [15, 91, 10403, 8051]; // 15=3*5, 91=7*13, 10403=101*103, 8051=83*97
 	for (const c of composites) {

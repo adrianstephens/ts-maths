@@ -1,13 +1,10 @@
-import {Operators, scalar, powerOps} from "./core";
-import {real} from "./real";
+import { Operators } from "./core";
+import real from "./real";
 
 //-----------------------------------------------------------------------------
 // bigint
 //-----------------------------------------------------------------------------
-
-export function isBigInt(x: any): x is bigint {
-	return typeof x === 'bigint';
-}
+/*
 
 class _big implements scalar<_big, number>, powerOps<_big, number> {
 	constructor(public value: bigint) {}
@@ -36,7 +33,7 @@ class _big implements scalar<_big, number>, powerOps<_big, number> {
 	valueOf():			number		{ return Number(this.value); }
 	toString()						{ return this.value.toString(); }
 }
-
+*/
 
 class extentB {
 	static fromCentreExtent(centre: bigint, size: bigint) {
@@ -86,9 +83,10 @@ class extentB {
 }
 
 export const big = Object.assign(
-	function (value: bigint) {
-		return new _big(value);
-	}, {
+//	function (value: bigint) {
+//		return new _big(value);
+//	},
+	{
 	func(_name, _args) 	{ return undefined; },
 	variable(_name) 	{ return undefined; },
 	from(n) 			{ return BigInt(n); },
@@ -106,13 +104,16 @@ export const big = Object.assign(
 	lt(a, b) 			{ return a < b; },
 	} as Operators<bigint>, {
 
-	is(x: any): x is bigint		{ return typeof x === 'bigint'; },
+	is(x: any): x is bigint			{ return typeof x === 'bigint'; },
 
-	shift(x: bigint, n: bigint)	{ return n > 0 ? x << n : x >> -n; },
-	sign(a: bigint) 			{ return a === 0n ? 0 : a < 0n ? -1 : 1; },
-	abs(a: bigint) 				{ return a < 0n ? -a : a; },
-	max(...values: bigint[])	{ return values.reduce((a, b) => a < b ? b : a);},
-	min(...values: bigint[])	{ return values.reduce((a, b) => a < b ? a : b);},
+	compare(a: bigint, b: bigint)	{ return a < b ? -1 : a > b ? 1 : 0; },
+	shift(x: bigint, n: bigint)		{ return n > 0 ? x << n : x >> -n; },
+	sign(a: bigint) 				{ return a === 0n ? 0 : a < 0n ? -1 : 1; },
+	abs(a: bigint) 					{ return a < 0n ? -a : a; },
+	max(...values: bigint[])		{ return values.reduce((a, b) => a < b ? b : a);},
+	min(...values: bigint[])		{ return values.reduce((a, b) => a < b ? a : b);},
+	copySign(a: bigint, b: bigint)	{ return a < 0 === b < 0 ? a : -a; },
+	negate(a: bigint, b: boolean)	{ return b ? -a : a; },
 
 	gcd(...values: bigint[]) {
 		let a = 0n;
@@ -253,8 +254,8 @@ export const big = Object.assign(
 	extent: extentB
 });
 
-big.prototype = _big.prototype;
-export type big = _big;
+//big.prototype = _big.prototype;
+//export type big = _big;
 export default big;
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace big {

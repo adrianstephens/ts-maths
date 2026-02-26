@@ -15,7 +15,7 @@ test('sparse', () => {
 		return Polynomial([-i, ...Array.from({length: gap - 1}, () => 0), 1]);
 	}
 	function testGap(gap: number) {
-		let poly = Polynomial([1]);
+		let poly = Polynomial<number>([1]);
 		for (let j = 1; j < 5; ++j) {
 			poly = poly.mul(makePoly(j, gap));
 			console.log(String(poly));
@@ -31,7 +31,7 @@ test('sparse', () => {
 });
 
 test('roots', () => {
-	let poly = Polynomial([1]);
+	let poly = Polynomial<number>([1]);
 	for (let j = 1;  j < 20; ++j) {
 		poly = poly.mul(Polynomial([-j, 1]));
 		console.log(String(poly));
@@ -63,7 +63,7 @@ test('roots of big rational', () => {
 });
 
 test('rational roots', () => {
-	let poly = Polynomial([1n]);
+	let poly = Polynomial<bigint>([1n]);
 	for (let j = 1; j < 20; ++j) {
 		poly = poly.mul(Polynomial([BigInt(-j), 8n]));
 		console.log(String(poly));
@@ -73,19 +73,19 @@ test('rational roots', () => {
 });
 
 test('roots of big', () => {
-	let poly = Polynomial([big.from(1)]);
+	let poly = Polynomial([big.float.from(1)]);
 	let rpoly = Polynomial([rational.from(1)]);
 	for (let j = 1; j <= 8; ++j) {
-		poly = poly.mul(Polynomial([big.from(-j, 128).div(10), big.from(1)]));
+		poly = poly.mul(Polynomial([big.float.from(-j, 128).div(10), big.float.from(1)]));
 		rpoly = rpoly.mul(Polynomial([rational.from(-j).div(rational.from(10)), rational.from(1)]));
 	}
 	const rroots0 = rpoly.rationalRoots();
 	const rroots1 = poly.rationalRoots();
 
-	poly = Polynomial([big.from(1)]);
+	poly = Polynomial([big.float.from(1)]);
 
 	for (let j = 1; j < 10; ++j) {
-		poly = poly.mul(Polynomial([big.from(-j, 128).div(10), big.from(1)]));
+		poly = poly.mul(Polynomial([big.float.from(-j, 128).div(10), big.float.from(1)]));
 		const rroots = poly.rationalRoots();
 		const roots = poly.realRoots();
 		const expected = sequence(j, 0.1, 0.1);

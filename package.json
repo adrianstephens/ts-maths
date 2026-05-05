@@ -117,17 +117,5 @@
 	],
 	"author": "Adrian Stephens",
 	"license": "MIT",
-	"devDependencies": {
-		"@types/node": "^22.13.8",
-		"@typescript-eslint/eslint-plugin": "^8.26.0",
-		"@typescript-eslint/parser": "^8.26.0",
-		"eslint": "^9.21.0",
-		"ts-node": "^10.9.2",
-		"ts-patch": "^3.3.0",
-		"typescript-eslint": "^8.26.0"
-	},
-	"version": "1.0.0",
-	"dependencies": {
-		"source-map": "^0.7.6"
-	}
+	"version": "1.0.0"
 }

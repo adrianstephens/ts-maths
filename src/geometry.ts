@@ -467,3 +467,39 @@ export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : be
 	checked(rest, max);
 	return new bezierSpline2(p);
 }
+
+//-----------------------------------------------------------------------------
+//	approximate bezier3 by quadratics joined at implied midpoints (as TrueType)
+//-----------------------------------------------------------------------------
+
+// is the cubic with these control points everywhere within tol of the origin (p0 and p3 already are)
+function cubic_within(p0: float2, p1: float2, p2: float2, p3: float2, tol: number): boolean {
+	if (p1.len() <= tol && p2.len() <= tol)
+		return true;
+	const	m	= p0.add(p1.add(p2).scale(3)).add(p3).scale(0.125);
+	const	d	= p3.add(p2).sub(p1).sub(p0).scale(0.125);
+	return m.len() <= tol && cubic_within(p0, mid(p0, p1), m.sub(d), m, tol) && cubic_within(m, m.add(d), mid(p2, p3), p3, tol);
+}
+
+function quadratic_fits(b: bezier3<float2>, q0: float2, q1: float2, q2: float2, tol: number) {
+	const	d0	= q0.sub(b.c0), d3 = q2.sub(b.c3);
+	return d0.len() <= tol && d3.len() <= tol && cubic_within(d0, lerp(q0, q1, 2 / 3).sub(b.c1), lerp(q2, q1, 2 / 3).sub(b.c2), d3, tol);
+}
+
+function quadratic_spline(b: bezier3<float2>, n: number, tol: number) {
+	const	pieces	= Array.from({length: n}, (_, i) => b.slice(i / n, (i + 1) / n));
+	const	q		= n === 1
+		? [new line2(b.c0, b.c1).intersection(new line2(b.c3, b.c2))]
+		: pieces.map((p, i) => lerp(lerp(p.c0, p.c1, 1.5), lerp(p.c3, p.c2, 1.5), i / (n - 1)));
+	const	on		= [b.c0, ...q.slice(1).map((c, i) => mid(q[i], c)), b.c3];
+	return pieces.every((p, i) => quadratic_fits(p, on[i], q[i], on[i + 1], tol)) ? q : undefined;
+}
+
+// fewest off-curve control points whose quadratics, joined at the midpoints of adjacent controls, stay within tol of b
+export function cubic_to_quadratic(b: bezier3<float2>, tol: number): float2[] {
+	for (let n = 1; ; n++) {
+		const q = quadratic_spline(b, n, tol);
+		if (q)
+			return q;
+	}
+}

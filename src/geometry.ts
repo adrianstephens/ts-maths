@@ -1,5 +1,5 @@
-import {vops, float2, normalise, approx_equal, mid, lerp} from './vector.js';
-import {Polynomial, refine_roots, legendreTable} from './polynomial.js';
+import {vops, float2, normalise, approx_equal, mid, lerp} from './vector';
+import {Polynomial, refine_roots, legendreTable} from './polynomial';
 
 function NewtonRaphson(F: (t: number) => number, F_prime: (t: number) => number, t: number, maxIter = 20, tol = 1e-6) {
 	for (let i = 0; i < maxIter; i++) {

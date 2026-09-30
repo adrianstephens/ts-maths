@@ -290,7 +290,7 @@ export class bezier3<T extends vops<T>> implements shape<T> {
 		return Polynomial([
 			this.c0,	//t
 			this.c1.sub(this.c0).scale(3),	//t
-			this.c0.sub(this.c2).scale(3).sub(this.c1.scale(6)),	//t^2
+			this.c0.add(this.c2).scale(3).sub(this.c1.scale(6)),	//t^2
 			this.c3.sub(this.c0).add(this.c1.sub(this.c2).scale(3))	//t^3
 		]);
 	}
@@ -397,13 +397,13 @@ export class bezierSpline3<T extends vops<T>> extends spline<T, bezier3<T>> {
 
 function curvature_from_tangent(t: Polynomial<float2>) {
 	const	t2	= t.deriv();
-	const	p	= t.map(c => c.x).mul(t2.map(c => c.y)).sub(t2.map(c => c.x).mul(t.map(c => c.y)));
-	return Polynomial(p.c.slice(0, t.c.length * 2 - 1));
+	return t.map(c => c.x).mul(t2.map(c => c.y)).sub(t2.map(c => c.x).mul(t.map(c => c.y)));
 }
 
 export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : bezierSpline2<float2> {
-	const	p: float2[] = [];
+	const	p		= [b.c0];
 	const	tol2	= tol * tol;
+	const	half	= (max: number) => (p.length + max) / 2;
 
 	function simple(b3: bezier3<float2>, max: number) {
 		let c1: float2;
@@ -423,14 +423,14 @@ export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : be
 			const 	b2 		= new bezier2<float2>(b3.c0, c1, b3.c3);
 			const	p2		= b2.evaluate(0.5);
 			const	s0		= b3.spline().sub(p2);
-			const	s1		= s0.map(c => c.lensq());
-			const	s		= s1.deriv();
+			const	sx		= s0.map(c => c.x), sy = s0.map(c => c.y);
+			const	s		= sx.mul(sx).add(sy.mul(sy)).deriv();
 			const	root	= refine_roots(s, [0.5], 2);
 			const	p3		= b3.evaluate(root[0]);
 	
 			if (p3.sub(p2).lensq() > tol2) {
 				const	c	= b3.split(0.5);
-				simple(c[0], (max - p.length) / 2);
+				simple(c[0], half(max));
 				simple(c[1], max);
 				return;
 			}
@@ -444,43 +444,26 @@ export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : be
 			const	t0	= b3.tangent(0);
 			const	s	= b3.spline().deriv();
 			const	s2	= s.map(c => c.dot(t0));
-			const	roots = s2.realRoots();
-			if (roots.length) {
-				const	root = roots.length > 1 && roots[0] < 0 ? roots[1] : roots[0];
-				if (root > 0 && root < 0.9) {
-					const	c	= b3.split(root);
-					simple(c[0], (max - p.length) / 2);
-					checked(c[1], max);
-					return;
-				}
+			const	root = Math.min(...s2.realRoots().filter(t => t > 0 && t < 0.9));
+			if (root < 1) {
+				const	c	= b3.split(root);
+				simple(c[0], half(max));
+				checked(c[1], max);
+				return;
 			}
 		}
 		simple(b3, max);
 	}
 
-	// find inflection points
-	const	inflection = curvature_from_tangent(b.spline().deriv()).realRoots();
-
-	if (inflection[0] > 0.05 && inflection[0] < 0.95) {
-		let	c = b.split(inflection[0]);
-
-		if (inflection[1] < 0.95) {
-			checked(c[0], max / 3);
-			c	= c[1].split((inflection[1] - inflection[0]) / (1 - inflection[0]));
-			checked(c[0], (max - p.length) / 2);
-			checked(c[1], max);
-
-		} else {
-			checked(c[0], max / 2);
-			checked(c[1], max);
-		}
-
-	} else if (inflection[1] > 0.05 && inflection[1] < 0.95) {
-		const	c = b.split(inflection[1]);
-		checked(c[0], max / 2);
-		checked(c[1], max);
-	} else {
-		checked(b, max);
-	}
+	// split at inflection points
+	const	inflections	= curvature_from_tangent(b.spline().deriv()).realRoots().filter(t => t > 0.05 && t < 0.95).sort((x, y) => x - y);
+	let		rest		= b;
+	inflections.forEach((t, i) => {
+		const	t0	= inflections[i - 1] ?? 0;
+		const	c	= rest.split((t - t0) / (1 - t0));
+		checked(c[0], p.length + (max - p.length) / (inflections.length + 1 - i));
+		rest	= c[1];
+	});
+	checked(rest, max);
 	return new bezierSpline2(p);
 }

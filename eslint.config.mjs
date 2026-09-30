@@ -21,6 +21,13 @@ export default tslint.config(
 	},
 	{
 		files: ["src/*.ts"],
+		languageOptions: {
+			parserOptions: {
+				project: ['./tsconfig.json'],
+				tsconfigRootDir: dirname(fileURLToPath(import.meta.url))
+			}
+		},
+		
 		plugins: {
 			'custom': customPlugin.plugin,
 		},

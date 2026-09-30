@@ -1,9 +1,9 @@
 /* eslint-disable no-restricted-syntax */
 
-import { hasop, arithmeticOps } from "./core";
-import real from "./real";
-import gen from "./gen";
-import { maybeParentheses } from "./string";
+import { hasop, arithmeticOps } from './core.js';
+import real from './real.js';
+import gen from './gen.js';
+import { maybeParentheses } from './string.js';
 
 export type complexOps<T>	= arithmeticOps<T> & hasop<'sign'|'sqrt'|'valueOf', T>;
 export type canMakeComplex	= number | complexOps<any>;

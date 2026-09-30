@@ -8,4 +8,4 @@ tests/*.d.ts
 tests/*.map
 esm
 *.tgz
-
+*.tsbuildinfo

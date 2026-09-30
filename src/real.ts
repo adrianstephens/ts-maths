@@ -1,5 +1,5 @@
-import { Operators } from "./core";
-import integer from "./integer";
+import { Operators } from './core.js';
+import integer from './integer.js';
 
 //-----------------------------------------------------------------------------
 // number

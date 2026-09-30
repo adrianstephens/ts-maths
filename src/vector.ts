@@ -1,18 +1,5 @@
-/* eslint-disable no-restricted-syntax */
-/* eslint-disable @typescript-eslint/no-namespace */
-
-import {arithmeticOps, scalar, scalarExt, hasop} from './core';
-import real from './real';
-import gen from './gen';
-import { PolynomialN } from './polynomial';
-import {
-	tempMatN, tempMatT
-} from './linear';
-import { complexFor } from './complex';
-import { Blade } from './kvector';
-import { verticalArray, verticalStyles } from './string';
-
-export { Blade	} from './kvector';
+import {arithmeticOps, scalar, scalarExt, hasop} from './core.js';
+import { tempMatN, tempMatT } from './linear.js';
 
 // Core axis types
 export const E2	= ['x','y'] as const;
@@ -162,18 +149,12 @@ function _cross3(a: number[], b: number[]): number[] {
 	];
 }
 
-export class vecImp<E extends string> implements vops<vector<E>, number> {
-	constructor(v: vec<number, E>) {
-		Object.assign(this, v);
-	}
+abstract class vecBase<E extends string> implements vops<vector<E>, number> {
 	private keys()		{ return Object.keys(this) as E[]; }
 	private entries()	{ return Object.entries(this) as [E, number][]; }
 	private asVec()		{ return this as vec<number, E>; }
 
-	create(...args: number[]): vector<E> {
-		const _ctor = this.constructor as new (v: vec<number, E>) => vector<E>;
-  		return new _ctor(Object.fromEntries(Object.keys(this).map((k, i) => [k, args[i]])) as vec<number, E>);
-	}
+	abstract create(...args: number[]): vector<E>;
 	get _values(): number[]	{ return Object.values(this) as number[]; }
 
 	dup() 					{ return this.create(...this._values); }
@@ -207,15 +188,28 @@ export class vecImp<E extends string> implements vops<vector<E>, number> {
 		switch (this.keys().length) {
 			case 2:	return _cross2(this._values, b._values);
 			case 3:	return this.create(..._cross3(this._values, b._values));
-			default: return Blade(this._values, b._values);
+			default: throw new Error('cross product needs 2 or 3 dimensions');
 		}
 	}
 	toString() 				{ return '('+this._values.join(', ')+')'; }
 	[Symbol.for("debug.description")]() { return this.toString(); }
 }
 
-function vecClass<E extends string, S>() {
-	return vecImp as unknown as new (v: vec<number, E>) => S;
+export class vecImp<E extends string> extends vecBase<E> {
+	constructor(v: vec<number, E>) {
+		super();
+		Object.assign(this, v);
+	}
+	create(...args: number[]): vector<E> {
+		const _ctor = this.constructor as new (v: vec<number, E>) => vector<E>;
+  		return new _ctor(Object.fromEntries(Object.keys(this).map((k, i) => [k, args[i]])) as vec<number, E>);
+	}
+}
+
+// Fixed-size vectors set their fields directly: construction via Object.assign is ~16x slower in hot loops.
+// Their methods use `new _floatN` since the factory's extra call level defeats V8's allocation elimination (~2.5x).
+function vecClass<S>() {
+	return vecBase as unknown as new () => S;
 }
 
 //-----------------------------------------------------------------------------
@@ -261,9 +255,9 @@ export class vecImpT<T extends vscalar<T>, E extends string> implements vops<vec
 	div(b: vector<E, T>) 	{ return this.create(...this.entries().map(([k, v]) => v.div(b[k]))); }
 	add(b: vector<E, T>) 	{ return this.create(...this.entries().map(([k, v]) => v.add(b[k]))); }
 	sub(b: vector<E, T>) 	{ return this.create(...this.entries().map(([k, v]) => v.sub(b[k]))); }
-	min(b: vector<E, T>) 	{ return this.create(...this.entries().map(([k, v]) => gen.min(v, b[k]))); }
-	max(b: vector<E, T>) 	{ return this.create(...this.entries().map(([k, v]) => gen.max(v, b[k]))); }
-	eq(b: vector<E, T>) 	{ return this.entries().every(([k, v]) => gen.compare(v, b[k]) === 0); }
+	min(b: vector<E, T>) 	{ return this.create(...this.entries().map(([k, v]) => (v.lt(b[k]) ? v : b[k]))); }
+	max(b: vector<E, T>) 	{ return this.create(...this.entries().map(([k, v]) => (v.lt(b[k]) ? b[k] : v))); }
+	eq(b: vector<E, T>) 	{ return this.entries().every(([k, v]) => v.eq(b[k])); }
 	dot(b: vector<E, T>) 	{ return this.entries().reduce((acc, [k, v]) => acc.add(v.mul(b[k])), this._values[0].from(0)); }
 	perp() 					{
 		const comps = this._values;
@@ -287,7 +281,7 @@ export class vecImpT<T extends vscalar<T>, E extends string> implements vops<vec
 		switch (this.keys().length) {
 			case 2:	return _cross2T(this._values, b._values);
 			case 3: return this.create(..._cross3T(this._values, b._values));
-			default: return Blade(this._values, b._values);
+			default: throw new Error('cross product needs 2 or 3 dimensions');
 		}
 	}
 
@@ -390,61 +384,54 @@ function QR(cols: floatN[]) {
 //-----------------------------------------------------------------------------
 
 export type ColumnType<E extends string, S = any> = vops<ColumnType<E, S>, S> & vec<S, E>;
+type ifSame<A, B, T, F> = [A] extends [B] ? [B] extends [A] ? T : F : F;
+type matmulResult<M2, C extends vops<C>, R extends string, This> = ifSame<vecKeys<M2, ColumnType<R>>, R, This, mat<C, vecKeys<M2, ColumnType<R>>>>;
 
 export interface matOps<C extends vops<C, any>, R extends string, S = scalarOf<C>> {
 	create(...cols: C[]):			this;
 	columns():						C[];
 	inverse():						this;
 	det():							S;
-	scale(s: S):					mat<C, R>;
-	add(b: mat<C, R>):				mat<C, R>;
+	scale(s: S):					this;
+	add(b: mat<C, R>):				this;
+	eq(b: mat<C, R>):				boolean;
 	mul(v: vec<S, R>):				C;
 	mul0(v: vec<S, string>, col: string):	C;
-	matmul<M2 extends vec<ColumnType<R>, any>>(m: M2): mat<C, vecKeys<M2, C>>;
+	matmul<M2 extends vec<ColumnType<R>, any>>(m: M2): matmulResult<M2, C, R, this>;
 	div(b: mat<C, R>):				this;
 	trace():						S;
-	characteristic():				PolynomialN<S>;
-	eigenvalues():					complexFor<S>[];
+	characteristic():				S[];
+	flat():							S[];
 }
 
 export type mat<C extends vops<C, any>, R extends string> = matOps<C, R> & vec<C, R>;
 
 class matImp<C extends vops<C>, R extends string> {
-	x!: C;
-	constructor(cols: vec<C, R>) {
-		Object.assign(this, cols);
-	}
+	declare x: C;
 	create(...cols: C[]): this {
- 		const _ctor = this.constructor as new (cols: vec<C, string>) => any;
-  		return new _ctor(Object.fromEntries(Object.keys(this).map((k, i) => [k, cols[i]])));
-	}
-	create2(cols: vec<C, string>): mat<C, string> {
- 		const _ctor = this.constructor as new (cols: vec<C, string>) => any;
-  		return new _ctor(cols);
+		const _ctor = this.constructor as new () => this;
+		return Object.assign(new _ctor(), Object.fromEntries(Object.keys(this).map((k, i) => [k, cols[i]])));
 	}
 	columns(): C[] {
 		return Object.values(this) as C[];
 	}
-	scale(s: scalarOf<C>): mat<C, R> {
-		const m1	= this as {[K in R]: C};
-		const out: vec<C, string> = {};
-		for (const k in m1)
-			out[k] = m1[k].scale(s);
-		return this.create2(out);
+	flat(): scalarOf<C>[] {
+		return this.columns().flatMap(c => c._values);
 	}
-	add(b: mat<C, R>): mat<C, R> {
+	scale(s: scalarOf<C>): this {
+		return this.create(...this.columns().map(c => c.scale(s)));
+	}
+	add(b: mat<C, R>): this {
 		const m1	= this as {[K in R]: C};
-		const out: vec<C, string> = {};
-		for (const k in m1)
-			out[k] = m1[k].add(b[k]);
-		return this.create2(out);
+		return this.create(...(Object.keys(m1) as R[]).map(k => m1[k].add(b[k])));
+	}
+	eq(b: mat<C, R>) {
+		const m1	= this as {[K in R]: C};
+		return (Object.keys(m1) as R[]).every(k => m1[k].eq(b[k]));
 	}
 	mul(v: vec<scalarOf<C>, R>): C {
 		const m1	= this as {[K in R]: C};
-		const r		= this.x.scale(0);
-		for (const k in m1)
-			r.selfAdd(m1[k].scale(v[k]));
-		return r;
+		return (Object.keys(m1) as R[]).map(k => m1[k].scale(v[k])).reduce((a, b) => a.add(b));
 	}
 	mul0(v: vec<scalarOf<C>, string>, col: string): C {
 		const m1	= this as {[K in R]: C};
@@ -453,11 +440,15 @@ class matImp<C extends vops<C>, R extends string> {
 			r.selfAdd(m1[k].scale(v[k] ?? (k == col ? 1 : 0)));
 		return r;
 	}
-	matmul<M2 extends vec<ColumnType<R>, any>>(m: M2): mat<C, vecKeys<M2, C>> {
-		const out: vec<C, string> = {};
-		for (const k in m)
-			out[k] = this.mul(m[k] as vec<scalarOf<C>, R>);
-		return this.create2(out);
+	// keeps this class when the product has the same columns, as matmulResult states
+	matmul<M2 extends vec<ColumnType<R>, any>>(m: M2): matmulResult<M2, C, R, this> {
+		const mkeys	= Object.keys(m) as (keyof M2 & string)[];
+		const keys	= Object.keys(this);
+		const cols	= mkeys.map(k => this.mul(m[k] as vec<scalarOf<C>, R>));
+		return (mkeys.length === keys.length && keys.every((k, i) => k === mkeys[i])
+			? this.create(...cols)
+			: mat(Object.fromEntries(mkeys.map((k, i) => [k, cols[i]])))
+		) as matmulResult<M2, C, R, this>;
 	}
 	div(b: mat<C, R>) {
 		const res	= tempMatN(this.columns().map(col => col._values)).div(tempMatN(b.columns().map(col => col._values)));
@@ -466,20 +457,8 @@ class matImp<C extends vops<C>, R extends string> {
 		return this.create(...res.c.map(c => this.x.create(...c)));
 	}
 
-	toString(multiline = true)			{
-		if (multiline) {
-			const all = this.columns().map(c => {
-				const col = c._values.map(String);
-				const width = Math.max(...col.map(s => s.length));
-				for (let i = 0; i < col.length; i++)
-					col[i] = col[i].padStart(width / 2, ' ').padEnd(width, ' ');
-				return col;
-			});
-			return verticalArray(Array.from({ length: all[0].length }, (_, r) => all.map(col => col[r]).join('  ')), verticalStyles.bigBraces);
-		} 
-		return '('+this.columns().join(', ')+')';
-	}
-	[Symbol.for("debug.description")]() { return this.toString(true); }
+	toString()							{ return '('+this.columns().join(', ')+')'; }
+	[Symbol.for("debug.description")]() { return this.toString(); }
 }
 
 class matImpN<C extends vops<C, number>, R extends string> extends matImp<C,R> implements matOps<C, R> {
@@ -498,12 +477,8 @@ class matImpN<C extends vops<C, number>, R extends string> extends matImp<C,R> i
 			trace += (this as any)[k][k];
 		return trace as scalarOf<C>;
 	}
-	characteristic(): PolynomialN<scalarOf<C>> {
-		return PolynomialN(tempMatN(this.columns().map(col => col._values)).characteristic()) as any;
-	}
-
-	eigenvalues() {
-		return tempMatN(this.columns().map(col => col._values)).eigenvalues() as complexFor<scalarOf<C>>[];
+	characteristic() {
+		return tempMatN(this.columns().map(col => col._values)).characteristic() as scalarOf<C>[];
 	}
 }
 
@@ -523,11 +498,8 @@ class matImpT<C extends vops<C, T>, R extends string, T extends vscalar<T> = any
 			trace = trace.add((this as any)[k][k]);
 		return trace as scalarOf<C>;
 	}
-	characteristic(): PolynomialN<scalarOf<C>> {
-		return PolynomialN(tempMatT(this.columns().map(col => col._values)).characteristic()) as any;
-	}
-	eigenvalues() {
-		return tempMatT(this.columns().map(col => col._values)).eigenvalues() as complexFor<scalarOf<C>>[];
+	characteristic() {
+		return tempMatT(this.columns().map(col => col._values)).characteristic() as scalarOf<C>[];
 	}
 }
 
@@ -535,17 +507,23 @@ class matImpT<C extends vops<C, T>, R extends string, T extends vscalar<T> = any
 // Generic matrix functions
 //-----------------------------------------------------------------------------
 
+// Base for fixed-size matrices, whose constructors take the columns positionally
+class matImpFixed<C extends vops<C, number>, R extends string> extends matImpN<C, R> {
+	create(...cols: C[]): this {
+		const _ctor = this.constructor as new (...cols: C[]) => this;
+		return new _ctor(...cols);
+	}
+}
+
 export function matClass<C extends vops<C>, R extends string>() {
-	return matImpN as new (cols: vec<C, R>) => mat<C, R>;
+	return matImpFixed as unknown as new () => mat<C, R>;
 }
 
 // create a matrix
-export function mat<C extends vops<C>, R extends string>(m: vec<C, R>) {
-	const v = (Object.values(m)[0] as C)._values[0];
-	if (typeof v === 'number')
-		return (new matImpN<C, R>(m)) as mat<C, R>;
-	else
-		return (new matImpT<C, R>(m)) as mat<C, R>;
+export function mat<C extends vops<C>, R extends string>(m: vec<C, R>): mat<C, R> {
+	return typeof (Object.values(m)[0] as C)._values[0] === 'number'
+		? Object.assign(new matImpN<C, R>(), m)
+		: Object.assign(new matImpT<C, R>(), m);
 }
 
 // Generic matrix multiply
@@ -567,7 +545,7 @@ export function matmulExt<C1 extends vops<C1>, R1 extends string, R2 extends str
 			out[k] = m1[k];
 	}
 
-	return new matImpN<C1, string>(out) as mat<C1, R1|R2>;
+	return Object.assign(new matImpN<C1, string>(), out) as mat<C1, R1|R2>;
 }
 
 export function mulExt<C extends vops<C>, R extends string>(a: matOps<C, R>, v: vec<any, string>): C {
@@ -654,9 +632,9 @@ export function lerp<C extends vops<C>>(a: C, b: C, t: number) {
 	return a.add(b.sub(a).scale(t));
 }
 
+// Relative to the longer vector, not per component, so components that should be zero compare sensibly
 export function approx_equal<C extends vops<C>>(a: C, b: C, tol = 1e-9) {
-	const t = a.abs().max(b.abs()).scale(tol);
-	return t.max(a.sub(b).abs()).eq(t);
+	return +a.sub(b).mag() <= tol * Math.max(+a.mag(), +b.mag());
 }
 
 export function safeNormalise<C extends vops<C>>(a: C): C | undefined {
@@ -675,20 +653,23 @@ export interface float2 extends vec<number, E2>, swiz2<float2, E2>, vops<float2>
 	atan2(): number;
 }
 
-class _float2 extends vecClass<E2, float2>() {
-	dup() 				{ return float2(this.x, this.y); }
-	neg() 				{ return float2(-this.x, -this.y); }
-	abs() 				{ return float2(Math.abs(this.x), Math.abs(this.y)); }
-	scale(b: number) 	{ return float2(this.x * b, this.y * b); }
-	mul(b: float2) 		{ return float2(this.x * b.x, this.y * b.y); }
-	div(b: float2) 		{ return float2(this.x / b.x, this.y / b.y); }
-	add(b: float2) 		{ return float2(this.x + b.x, this.y + b.y); }
-	sub(b: float2) 		{ return float2(this.x - b.x, this.y - b.y); }
-	min(b: float2) 		{ return float2(Math.min(this.x, b.x), Math.min(this.y, b.y)); }
-	max(b: float2) 		{ return float2(Math.max(this.x, b.x), Math.max(this.y, b.y)); }
+class _float2 extends vecClass<float2>() {
+	constructor(x: number, y: number)	{ super(); this.x = x; this.y = y; }
+	create(x: number, y: number) 		{ return new _float2(x, y); }
+	get _values()						{ return [this.x, this.y]; }
+	dup() 				{ return new _float2(this.x, this.y); }
+	neg() 				{ return new _float2(-this.x, -this.y); }
+	abs() 				{ return new _float2(Math.abs(this.x), Math.abs(this.y)); }
+	scale(b: number) 	{ return new _float2(this.x * b, this.y * b); }
+	mul(b: float2) 		{ return new _float2(this.x * b.x, this.y * b.y); }
+	div(b: float2) 		{ return new _float2(this.x / b.x, this.y / b.y); }
+	add(b: float2) 		{ return new _float2(this.x + b.x, this.y + b.y); }
+	sub(b: float2) 		{ return new _float2(this.x - b.x, this.y - b.y); }
+	min(b: float2) 		{ return new _float2(Math.min(this.x, b.x), Math.min(this.y, b.y)); }
+	max(b: float2) 		{ return new _float2(Math.max(this.x, b.x), Math.max(this.y, b.y)); }
 	eq(b: float2) 		{ return this.x === b.x && this.y === b.y; }
 	dot(b: float2) 		{ return this.x * b.x + this.y * b.y; }
-	perp() 				{ return float2(-this.y, this.x); }
+	perp() 				{ return new _float2(-this.y, this.x); }
 	cross(b: float2) 	{ return this.x * b.y - this.y * b.x; }
 	atan2() 			{ return Math.atan2(this.y, this.x); }
 }
@@ -724,21 +705,16 @@ class extent2 extends extentV<float2> {
 
 export const float2 = Object.assign(
 	function(x: number, y: number) {
-		return new _float2({x, y}) as unknown as float2;
+		return new _float2(x, y);
 	}, {
 	// statics
-	zero() {
-		return float2(0, 0);
-	},
-	cossin(angle: number) {
-		return float2(Math.cos(angle), Math.sin(angle));
-	},
-	translate(z: float2) {
-		return float2x3(float2(1, 0), float2(0, 1), z);
-	},
+	broadcast(x: number) 	{ return float2(x, x); },
+	zero()					{ return float2.broadcast(0); },
+	cossin(angle: number)	{ return float2(Math.cos(angle), Math.sin(angle)); },
+	translate(z: float2)	{ return float2x3(float2(1, 0), float2(0, 1), z); },
 	scale(s: {x: number, y: number}|number) {
 		if (typeof s === 'number')
-			s = float2(s, s);
+			s = float2.broadcast(s);
 		return float2x2(float2(s.x, 0), float2(0, s.y));
 	},
 	rotate(t: number) {
@@ -755,7 +731,7 @@ export namespace float2 {
 }
 
 export function sincos_half(sc: float2) {
-	return float2(Math.sqrt(0.5 * (1 + sc.x)), real.negate(Math.sqrt(0.5 * (1 - sc.x)), sc.y < 0));
+	return float2(Math.sqrt(0.5 * (1 + sc.x)), Math.sqrt(0.5 * (1 - sc.x) * (sc.y < 0 ? -1 : 1)));
 }
 
 // returns point on unit circle where |M.v| is largest
@@ -772,16 +748,15 @@ export type float2x2 = mat<float2, E2> & {
 	mulPos(v: float2): float2;
 };
 class _float2x2 extends matClass<float2, E2>() {
+	constructor(x: float2, y: float2)	{ super(); this.x = x; this.y = y; }
+	mul(v: vec<number, E2>)	{ return new _float2(this.x.x * v.x + this.y.x * v.y, this.x.y * v.x + this.y.y * v.y); }
 	mulPos(v: float2)	{ return this.mul(v); }
 	det()				{ return this.x.cross(this.y); }
 	inverse(): this		{ const r = 1 / this.det(); return this.create(float2(this.y.y * r, -this.x.y * r), float2(-this.y.x * r, this.x.x * r)); }
-	//eigenvalues(): complex[] {
-	//	return Polynomial([this.det(), -this.trace(), 1]).allRoots!();
-	//}
 }
 export const float2x2 = Object.assign(
 	function(x: float2, y: float2): float2x2 {
-		return new _float2x2({x, y});
+		return new _float2x2(x, y);
 	}, {
 	// statics
 	identity() {
@@ -793,34 +768,37 @@ float2x2.prototype = _float2x2.prototype;
 // float2x3
 export type float2x3 = mat<float2, E3> & {
 	mulPos(v: float2): float2;
+	mulDir(v: float2): float2;
 	mulAffine(this: float2x3, b: float2x3|float2x2): float2x3;
 };
 
 class _float2x3 extends matClass<float2, E3>() {
-	mulPos(v: float2) { return this.mul({...v, z: 1}); }
+	constructor(x: float2, y: float2, z: float2)	{ super(); this.x = x; this.y = y; this.z = z; }
+	mul(v: vec<number, E3>)	{ return lin2x3(this, v.x, v.y, v.z); }
+	mulPos(v: float2) 		{ return lin2x3(this, v.x, v.y, 1); }
+	mulDir(v: float2) 		{ return lin2x3(this, v.x, v.y, 0); }
+	det()					{ return this.x.cross(this.y); }
 	mulAffine(b: float2x3|float2x2): float2x3 { return mulAffine2x3(this, b); }
 	inverse(): this {
-		const i = float2x2(this.x, this.y);
-		return this.create(i.x, i.y, i.mul(this.z));
+		const i = float2x2(this.x, this.y).inverse();
+		return this.create(i.x, i.y, i.mul(this.z).neg());
 	}
 }
 export const float2x3 = Object.assign(
 	function(x: float2, y: float2, z: float2): float2x3 {
-		return new _float2x3({ x, y, z });
+		return new _float2x3(x, y, z);
 	}, {
 	// statics
 	identity() { return float2x3(float2(1,0), float2(0,1), float2(0,0)); }
 });
 float2x3.prototype = _float2x3.prototype;
 
+// Single-allocation products: chained scale/add defeats V8's allocation elimination (~4x slower)
+function lin2x3(m: vec<float2, E3>, x: number, y: number, z: number) {
+	return new _float2(m.x.x * x + m.y.x * y + m.z.x * z, m.x.y * x + m.y.y * y + m.z.y * z);
+}
 function mulAffine2x3(a: float2x3, b: float2x3|float2x2): float2x3 {
-	return float2x3(
-		a.x.scale(b.x.x).add(a.y.scale(b.x.y)),
-		a.x.scale(b.y.x).add(a.y.scale(b.y.y)),
-		'z' in b
-			? a.x.scale(b.z.x).add(a.y.scale(b.z.y)).add(a.z)
-		 	: a.z
-	);
+	return float2x3(lin2x3(a, b.x.x, b.x.y, 0), lin2x3(a, b.y.x, b.y.y, 0), 'z' in b ? a.mulPos(b.z) : a.z);
 }
 
 //-----------------------------------------------------------------------------
@@ -832,43 +810,65 @@ export interface float3 extends vec<number, E3>, swiz3<float3, float2, E3>, vops
 	perpUnit(): float3;
 }
 
-class _float3 extends vecClass<E3, float3>() {
-	dup() 				{ return float3(this.x, this.y, this.z); }
-	neg() 				{ return float3(-this.x, -this.y, -this.z); }
-	abs() 				{ return float3(Math.abs(this.x), Math.abs(this.y), Math.abs(this.z)); }
-	scale(b: number) 	{ return float3(this.x * b, this.y * b, this.z * b); }
-	mul(b: float3) 		{ return float3(this.x * b.x, this.y * b.y, this.z * b.z); }
-	div(b: float3) 		{ return float3(this.x / b.x, this.y / b.y, this.z / b.z); }
-	add(b: float3) 		{ return float3(this.x + b.x, this.y + b.y, this.z + b.z); }
-	sub(b: float3) 		{ return float3(this.x - b.x, this.y - b.y, this.z - b.z); }
-	min(b: float3) 		{ return float3(Math.min(this.x, b.x), Math.min(this.y, b.y), Math.min(this.z, b.z)); }
-	max(b: float3) 		{ return float3(Math.max(this.x, b.x), Math.max(this.y, b.y), Math.max(this.z, b.z)); }
+class _float3 extends vecClass<float3>() {
+	constructor(x: number, y: number, z: number)	{ super(); this.x = x; this.y = y; this.z = z; }
+	create(x: number, y: number, z: number) 		{ return new _float3(x, y, z); }
+	get _values()									{ return [this.x, this.y, this.z]; }
+	dup() 				{ return new _float3(this.x, this.y, this.z); }
+	neg() 				{ return new _float3(-this.x, -this.y, -this.z); }
+	abs() 				{ return new _float3(Math.abs(this.x), Math.abs(this.y), Math.abs(this.z)); }
+	scale(b: number) 	{ return new _float3(this.x * b, this.y * b, this.z * b); }
+	mul(b: float3) 		{ return new _float3(this.x * b.x, this.y * b.y, this.z * b.z); }
+	div(b: float3) 		{ return new _float3(this.x / b.x, this.y / b.y, this.z / b.z); }
+	add(b: float3) 		{ return new _float3(this.x + b.x, this.y + b.y, this.z + b.z); }
+	sub(b: float3) 		{ return new _float3(this.x - b.x, this.y - b.y, this.z - b.z); }
+	min(b: float3) 		{ return new _float3(Math.min(this.x, b.x), Math.min(this.y, b.y), Math.min(this.z, b.z)); }
+	max(b: float3) 		{ return new _float3(Math.max(this.x, b.x), Math.max(this.y, b.y), Math.max(this.z, b.z)); }
 	eq(b: float3) 		{ return this.x === b.x && this.y === b.y && this.z === b.z; }
 	dot(b: float3) 		{ return this.x * b.x + this.y * b.y + this.z * b.z; }
 	perp() 				{ return normalise(this as float3).perpUnit(); }
-	cross(b: float3) 	{ return this.yzx.mul(b.zxy).sub(this.zxy.mul(b.yzx)); }
+	cross(b: float3) 	{ return new _float3(this.y * b.z - this.z * b.y, this.z * b.x - this.x * b.z, this.x * b.y - this.y * b.x); }
 	perpUnit() 			{
 		const s = this.z < 0 ? -1 : 1;
 		const a = -this.y / (s + this.z);
-		return float3(this.x * a, s + this.y * a, -this.y);
+		return new _float3(this.x * a, s + this.y * a, -this.y);
 	}
 }
 
 export const float3 = Object.assign(
 	function(x: number, y: number, z: number) {
-		return new _float3({x, y, z}) as unknown as float3;
+		return new _float3(x, y, z);
 	}, {
 	// statics
-	zero() {
-		return float3(0, 0, 0);
-	},
-	translate(w: float3) {
-		return float3x4(float3(1, 0, 0), float3(0, 1, 0), float3(0, 0, 1), w);
-	},
+	broadcast(x: number)	{ return float3(x, x, x); },
+	zero()					{ return float3.broadcast(0); },
+	translate(w: float3)	{ return float3x4(float3(1, 0, 0), float3(0, 1, 0), float3(0, 0, 1), w); },
 	scale(s: vec<number, E3>|number) {
 		if (typeof s === 'number')
-			s = float3(s, s, s);
+			s = float3.broadcast(s);
 		return float3x3(float3(s.x, 0, 0), float3(0, s.y, 0), float3(0, 0, s.z));
+	},
+	rotateX(t: number) {
+		const c = Math.cos(t), s = Math.sin(t);
+		return float3x3(float3(1, 0, 0), float3(0, c, s), float3(0, -s, c));
+	},
+	rotateY(t: number) {
+		const c = Math.cos(t), s = Math.sin(t);
+		return float3x3(float3(c, 0, -s), float3(0, 1, 0), float3(s, 0, c));
+	},
+	rotateZ(t: number) {
+		const c = Math.cos(t), s = Math.sin(t);
+		return float3x3(float3(c, s, 0), float3(-s, c, 0), float3(0, 0, 1));
+	},
+	// rotation by t about unit axis a
+	rotate(a: float3, t: number) {
+		const c = Math.cos(t), s = Math.sin(t);
+		const col = (e: float3, se: float3) => a.scale(a.dot(e) * (1 - c)).add(e.scale(c)).add(se.scale(s));
+		return float3x3(col(float3(1, 0, 0), float3(0, a.z, -a.y)), col(float3(0, 1, 0), float3(-a.z, 0, a.x)), col(float3(0, 0, 1), float3(a.y, -a.x, 0)));
+	},
+	// reflection in the plane through the origin with unit normal n
+	mirror(n: float3) {
+		return float3x3(float3(1, 0, 0).sub(n.scale(2 * n.x)), float3(0, 1, 0).sub(n.scale(2 * n.y)), float3(0, 0, 1).sub(n.scale(2 * n.z)));
 	},
 	extent: class extends extentV<float3> {
 		constructor(
@@ -881,14 +881,34 @@ export const float3 = Object.assign(
 });
 Object.defineProperties(_float3.prototype, Object.fromEntries(make_swizzles3(E3, float2, float3)));
 export namespace float3 {
-	export type extent = typeof float3.extent;
+	export type extent = InstanceType<typeof float3.extent>;
 }
 
 // float3x3
-export type float3x3 = mat<float3, E3>;
+export type float3x3 = mat<float3, E3> & {
+	transpose(): float3x3;
+	adjoint(): float3x3;
+};
+class _float3x3 extends matClass<float3, E3>() {
+	constructor(x: float3, y: float3, z: float3)	{ super(); this.x = x; this.y = y; this.z = z; }
+	mul(v: vec<number, E3>)	{
+		return new _float3(
+			this.x.x * v.x + this.y.x * v.y + this.z.x * v.z,
+			this.x.y * v.x + this.y.y * v.y + this.z.y * v.z,
+			this.x.z * v.x + this.y.z * v.y + this.z.z * v.z
+		);
+	}
+	det()					{ return this.x.dot(this.y.cross(this.z)); }
+	transpose(): this		{ return this.create(float3(this.x.x, this.y.x, this.z.x), float3(this.x.y, this.y.y, this.z.y), float3(this.x.z, this.y.z, this.z.z)); }
+	adjoint(): this			{ return this.create(this.y.cross(this.z), this.z.cross(this.x), this.x.cross(this.y)).transpose(); }
+	inverse(): this {
+		const a = this.adjoint(), r = 1 / this.det();
+		return this.create(a.x.scale(r), a.y.scale(r), a.z.scale(r));
+	}
+}
 export const float3x3 = Object.assign(
-	function(x: float3, y: float3, z: float3) {
-		return new matImpN<float3, E3>({x, y, z}) as unknown as float3x3;
+	function(x: float3, y: float3, z: float3): float3x3 {
+		return new _float3x3(x, y, z);
 	}, {
 	// statics
 	identity() {
@@ -907,22 +927,41 @@ export const float3x3 = Object.assign(
 		);
 	}
 });
-//float3x3.prototype.det = function(this: float3x3) {
-//	return this.x.cross(this.y);
-//};
+float3x3.prototype = _float3x3.prototype;
+
+// mutates view: keeps x's direction and the x-y plane
+export function orthonormalise(view: vec<float3, E3>) {
+	view.x = normalise(view.x);
+	view.z = normalise(view.x.cross(view.y));
+	view.y = normalise(view.z.cross(view.x));
+}
+
 
 // float3x4
 export type float3x4 = mat<float3, E4> & {
 	mulPos(v: float3): float3;
+	mulDir(v: float3): float3;
 	mulAffine(this: float3x4, b: float3x4|float3x3): float3x4;
+	to4x4(): float4x4;
 }
 class _float3x4 extends matClass<float3, E4>() {
-	mulPos(this: float3x4,v: float3) { return this.mul({...v, w: 1}); }
+	constructor(x: float3, y: float3, z: float3, w: float3)	{ super(); this.x = x; this.y = y; this.z = z; this.w = w; }
+	mul(v: vec<number, E4>)	{ return lin3x4(this, v.x, v.y, v.z, v.w); }
+	mulPos(v: float3) 		{ return lin3x4(this, v.x, v.y, v.z, 1); }
+	mulDir(v: float3) 		{ return lin3x4(this, v.x, v.y, v.z, 0); }
+	det()					{ return this.x.dot(this.y.cross(this.z)); }
 	mulAffine(b: float3x4|float3x3): float3x4 { return mulAffine3x4(this, b); }
+	inverse(): this {
+		const i = float3x3(this.x, this.y, this.z).inverse();
+		return this.create(i.x, i.y, i.z, i.mul(this.w).neg());
+	}
+	to4x4() {
+		return float4x4(float4(this.x.x, this.x.y, this.x.z, 0), float4(this.y.x, this.y.y, this.y.z, 0), float4(this.z.x, this.z.y, this.z.z, 0), float4(this.w.x, this.w.y, this.w.z, 1));
+	}
 }
 export const float3x4 = Object.assign(
 	function(x: float3, y: float3, z: float3, w: float3): float3x4 {
-		return new _float3x4({x, y, z, w});
+		return new _float3x4(x, y, z, w);
 	}, {
 	// statics
 	identity() {
@@ -930,17 +969,16 @@ export const float3x4 = Object.assign(
 	},
 });
 float3x4.prototype = _float3x4.prototype;
-float3x4.prototype = _float3x4.prototype;
 
-function mulAffine3x4(a: float3x4, b: float3x4|float3x3): float3x4 {
-	return float3x4(
-		a.x.scale(b.x.x).add(a.y.scale(b.x.y)).add(a.z.scale(b.x.z)),
-		a.x.scale(b.y.x).add(a.y.scale(b.y.y)).add(a.z.scale(b.y.z)),
-		a.x.scale(b.z.x).add(a.y.scale(b.z.y)).add(a.z.scale(b.z.z)),
-		'w' in b
-			? a.x.scale(b.w.x).add(a.y.scale(b.w.y)).add(a.z.scale(b.w.z)).add(a.w)
-			: a.w
+function lin3x4(m: vec<float3, E4>, x: number, y: number, z: number, w: number) {
+	return new _float3(
+		m.x.x * x + m.y.x * y + m.z.x * z + m.w.x * w,
+		m.x.y * x + m.y.y * y + m.z.y * z + m.w.y * w,
+		m.x.z * x + m.y.z * y + m.z.z * z + m.w.z * w
 	);
+}
+function mulAffine3x4(a: float3x4, b: float3x4|float3x3): float3x4 {
+	return float3x4(lin3x4(a, b.x.x, b.x.y, b.x.z, 0), lin3x4(a, b.y.x, b.y.y, b.y.z, 0), lin3x4(a, b.z.x, b.z.y, b.z.z, 0), 'w' in b ? a.mulPos(b.w) : a.w);
 }
 
 //-----------------------------------------------------------------------------
@@ -949,38 +987,40 @@ function mulAffine3x4(a: float3x4, b: float3x4|float3x3): float3x4 {
 
 export interface float4 extends vec<number, E4>, swiz4<float4, float3, float2, E4>, vops<float4> {}
 
-class _float4 extends vecClass<E4, float4>() {
-	dup() 				{ return float4(this.x, this.y, this.z, this.w); }
-	neg() 				{ return float4(-this.x, -this.y, -this.z, -this.w); }
-	abs() 				{ return float4(Math.abs(this.x), Math.abs(this.y), Math.abs(this.z), Math.abs(this.w)); }
-	scale(b: number) 	{ return float4(this.x * b, this.y * b, this.z * b, this.w * b); }
-	mul(b: float4) 		{ return float4(this.x * b.x, this.y * b.y, this.z * b.z, this.w * b.w); }
-	div(b: float4) 		{ return float4(this.x / b.x, this.y / b.y, this.z / b.z, this.w / b.w); }
-	add(b: float4) 		{ return float4(this.x + b.x, this.y + b.y, this.z + b.z, this.w + b.w); }
-	sub(b: float4) 		{ return float4(this.x - b.x, this.y - b.y, this.z - b.z, this.w - b.w); }
-	min(b: float4) 		{ return float4(Math.min(this.x, b.x), Math.min(this.y, b.y), Math.min(this.z, b.z), Math.min(this.w, b.w)); }
-	max(b: float4) 		{ return float4(Math.max(this.x, b.x), Math.max(this.y, b.y), Math.max(this.z, b.z), Math.max(this.w, b.w)); }
+class _float4 extends vecClass<float4>() {
+	constructor(x: number, y: number, z: number, w: number)	{ super(); this.x = x; this.y = y; this.z = z; this.w = w; }
+	create(x: number, y: number, z: number, w: number) 		{ return new _float4(x, y, z, w); }
+	get _values()											{ return [this.x, this.y, this.z, this.w]; }
+	dup() 				{ return new _float4(this.x, this.y, this.z, this.w); }
+	neg() 				{ return new _float4(-this.x, -this.y, -this.z, -this.w); }
+	abs() 				{ return new _float4(Math.abs(this.x), Math.abs(this.y), Math.abs(this.z), Math.abs(this.w)); }
+	scale(b: number) 	{ return new _float4(this.x * b, this.y * b, this.z * b, this.w * b); }
+	mul(b: float4) 		{ return new _float4(this.x * b.x, this.y * b.y, this.z * b.z, this.w * b.w); }
+	div(b: float4) 		{ return new _float4(this.x / b.x, this.y / b.y, this.z / b.z, this.w / b.w); }
+	add(b: float4) 		{ return new _float4(this.x + b.x, this.y + b.y, this.z + b.z, this.w + b.w); }
+	sub(b: float4) 		{ return new _float4(this.x - b.x, this.y - b.y, this.z - b.z, this.w - b.w); }
+	min(b: float4) 		{ return new _float4(Math.min(this.x, b.x), Math.min(this.y, b.y), Math.min(this.z, b.z), Math.min(this.w, b.w)); }
+	max(b: float4) 		{ return new _float4(Math.max(this.x, b.x), Math.max(this.y, b.y), Math.max(this.z, b.z), Math.max(this.w, b.w)); }
 	eq(b: float4) 		{ return this.x === b.x && this.y === b.y && this.z === b.z && this.w === b.w; }
 	dot(b: float4) 		{ return this.x * b.x + this.y * b.y + this.z * b.z + this.w * b.w; }
 }
 
 export const float4 = Object.assign(
 	function(x: number, y: number, z: number, w: number) {
-		return new _float4({x, y, z, w}) as unknown as float4;
+		return new _float4(x, y, z, w);
 	}, {
 	// statics
-	zero() {
-		return float4(0, 0, 0, 0);
-	},
+	broadcast(x: number)	{ return float4(x, x, x, x); },
+	zero()					{ return this.broadcast(0); },
 	scale(s: vec<number, E4>|number) {
 		if (typeof s === 'number')
-			s = float4(s, s, s, s);
+			s = float4.broadcast(s);
 		return float4x4(float4(s.x, 0, 0, 0), float4(0, s.y, 0, 0), float4(0, 0, s.z, 0), float4(0, 0, 0, s.w));
 	},
 	extent: class extends extentV<float4> {
 		constructor(
-			min = float4(Infinity, Infinity, Infinity, Infinity),
-			max = float4(-Infinity, -Infinity, -Infinity, -Infinity),
+			min = float4.broadcast(Infinity),
+			max = float4.broadcast(-Infinity),
 		) {
 			super(min, max);
 		}
@@ -988,17 +1028,33 @@ export const float4 = Object.assign(
 });
 Object.defineProperties(_float4.prototype, Object.fromEntries(make_swizzles4(E4, float2, float3, float4)));
 export namespace float4 {
-	export type extent = typeof float4.extent;
+	export type extent = InstanceType<typeof float4.extent>;
 }
 
 export type float4x4 = mat<float4, E4>;
+class _float4x4 extends matClass<float4, E4>() {
+	constructor(x: float4, y: float4, z: float4, w: float4)	{ super(); this.x = x; this.y = y; this.z = z; this.w = w; }
+	mul(v: vec<number, E4>)	{
+		return new _float4(
+			this.x.x * v.x + this.y.x * v.y + this.z.x * v.z + this.w.x * v.w,
+			this.x.y * v.x + this.y.y * v.y + this.z.y * v.z + this.w.y * v.w,
+			this.x.z * v.x + this.y.z * v.y + this.z.z * v.z + this.w.z * v.w,
+			this.x.w * v.x + this.y.w * v.y + this.z.w * v.z + this.w.w * v.w
+		);
+	}
+}
 export const float4x4 = Object.assign(
-	function(x: float4, y: float4, z: float4, w: float4) {
-		return new (matClass<float4, E4>())({x, y, z, w}) as float4x4;
+	function(x: float4, y: float4, z: float4, w: float4): float4x4 {
+		return new _float4x4(x, y, z, w);
 	}, {
 	// statics
 	identity() {
 		return float4x4(float4(1,0,0,0), float4(0,1,0,0), float4(0,0,1,0), float4(0,0,0,1));
+	},
+	// OpenGL-style projection; focal = 1 / tan(fovy / 2)
+	perspective(focal: number, aspect: number, near: number, far: number) {
+		const nf = 1 / (near - far);
+		return float4x4(float4(focal / aspect, 0, 0, 0), float4(0, focal, 0, 0), float4(0, 0, (far + near) * nf, -1), float4(0, 0, 2 * far * near * nf, 0));
 	},
 	basis(v: float4): float4x4 {
 		const nv = safeNormalise(v);
@@ -1029,3 +1085,4 @@ export const float4x4 = Object.assign(
 		);
 	}
 });
+float4x4.prototype = _float4x4.prototype;

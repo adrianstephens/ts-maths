@@ -146,3 +146,13 @@ test('unit_quat.rotate and quat.transform behaviour', () => {
     const tv = q.transform(v2);
     assert(mmv.sub(tv).len() < TOL, 'quaternion.transform should match to3x3 * v (q v q*)');
 });
+
+test('slerp takes the short arc at constant speed', () => {
+	const a = unitQuaternion.fromAxisAngle(float3(0, 0, 1), 0);
+	const b = unitQuaternion.fromAxisAngle(float3(0, 0, 1), 1.2);
+	const nb = unitQuaternion(b.v.neg());	// the same rotation, on the far hemisphere
+	for (const t of [0.25, 0.5, 0.75]) {
+		const q = unitQuaternion.slerp(a, nb, t);
+		assert(Math.abs(Math.abs(q.v.dot(a.v)) - Math.cos(0.6 * t)) < 1e-12, `slerp angle at t=${t}`);
+	}
+});

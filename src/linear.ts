@@ -1,6 +1,4 @@
-import { hasop, canop, builtinNumber } from './core';
-import { verticalArray, verticalStyles } from './string';
-import complex, { complexT, complexOps, complexFor } from './complex';
+import { hasop, canop, builtinNumber } from './core.js';
 
 //-----------------------------------------------------------------------------
 // Vector/Matrix helpers
@@ -23,22 +21,10 @@ export interface Matrix<T extends canop<'mul'|'add'>> {
 	trace()				: T;
 	det()				: T;
 	characteristic()	: T[];
-	eigenvalues()		: complexFor<T>[];
 	eigenVector(e: T)	: T[];
 	inverse()			: Matrix<T> | undefined;
 	fillHoles(b: T)		: Matrix<T>;
 	isZero()			: boolean;
-}
-
-function matrixString<T>(c: T[][]) {
-	const all = c.map(c => {
-		const col = c.map(String);
-		const width = Math.max(...col.map(s => s.length));
-		for (let i = 0; i < col.length; i++)
-			col[i] = col[i].padStart(width / 2, ' ').padEnd(width, ' ');
-		return col;
-	});
-	return verticalArray(Array.from({ length: all[0].length }, (_, r) => all.map(col => col[r]).join('  ')), verticalStyles.bigBraces);
 }
 
 class _tempMatN {
@@ -76,76 +62,6 @@ class _tempMatN {
 		}
 		coeffs.push(B.trace() / -n);
 		return coeffs.reverse();
-	}
-	eigenvalues() : complex[] {
-		const	tol		= 1e-12;
-		const	maxIter	= Math.max(1000, 100 * this.cols);
-		const	eigs: complex[] = [];
-
-		let		m	= this.cols;
-		const 	A	= this.c;
-		for (let iter = 0; m > 1 && iter < maxIter; iter++) {
-			const a = A[m - 2][m - 2];
-			const b = A[m - 1][m - 2];
-			const c = A[m - 2][m - 1];
-			const d = A[m - 1][m - 1];
-
-			// Check deflation by looking at entry (m-1, m-2)
-			if (Math.abs(c) <= tol * (Math.abs(a) + Math.abs(d))) {
-				eigs.push(complex(d, 0));
-				m -= 1;
-				continue;
-			}
-
-			// Wilkinson shift from bottom 2x2 (extracting using the truncated top-m entries)
-			const tr	= a + d;
-			const disc	= tr * tr - 4 * (a * d - b * c);
-			let mu: number;
-			if (disc >= 0) {
-				const s = Math.sqrt(disc);
-				const mu1 = 0.5 * (tr + s);
-				const mu2 = 0.5 * (tr - s);
-				mu = Math.abs(mu1 - d) < Math.abs(mu2 - d) ? mu1 : mu2;
-			} else {
-				mu = tr * 0.5;
-			}
-
-			for (let j = 0; j < m; j++)
-				A[j][j] -= mu;
-			const { Q, R } = QRN(A, m, m);
-			const RQ = Matrix(R).mul(Matrix(Q));
-
-			// A_next (top m block) = R * Q + mu * I; write back into fullCols top m entries
-			for (let j = 0; j < m; ++j) {
-				for (let i = 0; i < m; ++i)
-					A[j][i] = RQ.c[j][i] + (i === j ? mu : 0);
-			}
-		}
-
-		// If not fully converged, extract remaining eigenvalues from trailing blocks
-		while (m > 1) {
-			const a = A[m - 2][m - 2];
-			const b = A[m - 1][m - 2];
-			const c = A[m - 2][m - 1];
-			const d = A[m - 1][m - 1];
-
-			if (Math.abs(c) <= tol * (Math.abs(a) + Math.abs(d))) {
-				eigs.push(complex(d, 0));
-				m -= 1;
-
-			} else {
-				const tr = a + d;
-				const s = complex.sqrt(tr * tr - 4 * (a * d - b * c));
-				eigs.push(complex(tr).add(s), complex(tr).sub(s));
-				m -= 2;
-			}
-		}
-
-		if (m === 1)
-			eigs.push(complex((A[0])[0], 0));
-
-		// eigenvalues collected bottom-up; reverse to have original order
-		return eigs.reverse();
 	}
 	
 	eigenvector(e: number)	{
@@ -192,8 +108,8 @@ class _tempMatN {
 			return new _matN(swaps ? sol.map(c => permute(c, invertPerm(perm))) : sol);
 	}
 
-	toString(multiline = true) {
-		return multiline ? matrixString(this.c) : `(${this.c.join(', ')})`;
+	toString() {
+		return `(${this.c.join(', ')})`;
 	}
 }
 export function tempMatN(c: number[][]) { return new _tempMatN(c); }
@@ -240,7 +156,6 @@ class _matN extends _tempMatN {
 		coeffs.push(B.trace() / -n);
 		return coeffs.reverse();
 	}
-	eigenvalues() : complex[]	{ return this.dupTemp().eigenvalues(); }
 	eigenvector(e: number)	{ return this.dupTemp().eigenvector(e); }
 	nullspace()				{ return this.dupTemp().nullspace(); }
 	det()					{ return this.dupTemp().det(); }
@@ -284,77 +199,6 @@ class _tempMatT<T extends hasop<'mul'|'add'>> {
 		}
 		coeffs.push(B.trace().scale(-1 / n));
 		return coeffs.reverse();
-	}
-	eigenvalues<U extends complexOps<U> & hasop<'abs'|'recip'|'lt'>>(this: _tempMatT<U>) : complexT<U>[] {
-		const 	tol		= 1e-12;
-		const	maxIter	= Math.max(1000, 100 * this.cols);
-		const	eigs: complexT<U>[] = [];
-
-		let		m = this.cols;
-		const	A = this.c;
-		for (let iter = 0; m > 1 && iter < maxIter; iter++) {
-			const a = A[m - 2][m - 2];
-			const b = A[m - 1][m - 2];
-			const c = A[m - 2][m - 1];
-			const d = A[m - 1][m - 1];
-
-			// Check deflation by looking at subdiagonal entry (row m-1, col m-2) => cols[m-2][m-1]
-			if (c.abs().lt(a.abs().add(d.abs()).scale(tol))) {
-				eigs.push(complexT(d));
-				m -= 1;
-				continue;
-			}
-
-			// Wilkinson shift from bottom 2x2 (extracting using the truncated top-m entries)
-			const tr	= a.add(d);
-			const disc	= tr.mul(tr).sub(a.mul(d).sub(b.mul(c)).scale(4));
-			let mu;
-			if (disc.sign() < 0) {
-				mu = tr.scale(0.5);
-			} else {
-				const s = disc.sqrt();
-				const mu1 = tr.add(s).scale(0.5);
-				const mu2 = tr.sub(s).scale(0.5);
-				mu = mu1.sub(d).abs() < mu2.sub(d).abs() ? mu1 : mu2;
-			}
-
-			// QR decompose truncated S
-			for (let j = 0; j < m; j++)
-				A[j][j] = A[j][j].sub(mu);
-			const { Q, R } = QRT(A, m, m);
-			const RQ = Matrix(R).mul(Matrix(Q));
-
-			// A_next (top m block) = R * Q + mu * I; write back into fullCols top m entries
-			for (let j = 0; j < m; ++j) {
-				for (let i = 0; i < m; ++i)
-					A[j][i] = i == j ? RQ.c[j][i].add(mu) : RQ.c[j][i];
-			}
-		}
-
-		// If not fully converged, extract remaining eigenvalues from trailing blocks
-		while (m > 1) {
-			const a = A[m - 2][m - 2];
-			const b = A[m - 1][m - 2];
-			const c = A[m - 2][m - 1];
-			const d = A[m - 1][m - 1];
-
-			if (c.abs().lt(a.abs().add(d.abs()).scale(tol))) {
-				eigs.push(complexT(d));
-				m -= 1;
-
-			} else {
-				const tr = a.add(d);
-				const s = complexT.sqrt(tr.mul(tr).sub(a.mul(d).sub(b.mul(c)).scale(4)));
-				eigs.push(complexT(tr).add(s), complexT(tr).sub(s));
-				m -= 2;
-			}
-		}
-
-		if (m === 1)
-			eigs.push(complexT((A[0])[0]));
-
-		// eigenvalues collected bottom-up; reverse to have original order
-		return eigs.reverse();
 	}
 	eigenvector<U extends bareissOps<U> & hasop<'from'>>(this: _tempMatT<U>, e: U)	{
 		const n = this.cols;
@@ -404,8 +248,8 @@ class _tempMatT<T extends hasop<'mul'|'add'>> {
 			return new _matT(swaps ? sol.map(c => permute(c, invertPerm(perm))) : sol);
 	}
 
-	toString(multiline = true) {
-		return multiline ? matrixString(this.c) : `(${this.c.join(', ')})`;
+	toString() {
+		return `(${this.c.join(', ')})`;
 	}
 
 }
@@ -469,7 +313,6 @@ class _matT<T extends hasop<'mul'|'add'>> extends _tempMatT<T> {
 	}
 
 
-	eigenvalues<U extends complexOps<U> & hasop<'abs'|'recip'|'lt'>>(this: _matT<U>)	{ return this.dupTemp().eigenvalues(); }
 	eigenVector<U extends bareissOps<U> & hasop<'from'>>(this: _matT<U>, e: U)			{ return this.dupTemp().eigenvector(e); }
 	nullspace<U extends bareissOps<U> & hasop<'from', U>>(this: _matT<U>)				{ return this.dupTemp().nullspace(); }
 	det<U extends bareissOps<U> & hasop<'from', U>>(this: _matT<U>)						{ return this.dupTemp().det(); }
@@ -502,7 +345,7 @@ export function transpose<T>(A: T[][]): T[][] {
 }
 
 export function makeVec<T>(width: number, value: T) {
-	return Array.from({length: width}, () => value);
+	return Array<T>(width).fill(value);
 }
 
 export function basisVec<T>(width: number, i: number, zero: T, value: T) {
@@ -1162,4 +1005,57 @@ export function LUSolveBareissTranspose<T extends bareissType>(A: T[][], x: T[],
 		? LUSolveBareissTransposeN(A as number[][], x as number[], rank)
 		: LUSolveBareissTransposeT(A as bareissOps<any>[][], x as bareissOps<any>[], rank)
 	) as T[];
+}
+
+//-----------------------------------------------------------------------------
+// Symmetric eigen-decomposition by Jacobi rotations
+//-----------------------------------------------------------------------------
+
+// mutates M: rotates rows p and q
+function rotateRows(M: number[][], p: number, q: number, c: number, s: number) {
+	const P = M[p], Q = M[q];
+	for (let k = 0; k < P.length; k++) {
+		const x = P[k], y = Q[k];
+		P[k] = c * x - s * y;
+		Q[k] = s * x + c * y;
+	}
+}
+// mutates M: rotates columns p and q
+function rotateCols(M: number[][], p: number, q: number, c: number, s: number) {
+	for (let k = 0; k < M.length; k++) {
+		const r = M[k], x = r[p], y = r[q];
+		r[p] = c * x - s * y;
+		r[q] = s * x + c * y;
+	}
+}
+function offDiagonal(a: number[][]) {
+	let sum = 0;
+	for (let p = 0; p < a.length; p++) {
+		for (let q = p + 1; q < a.length; q++)
+			sum += Math.abs(a[p][q]);
+	}
+	return sum;
+}
+
+// A must be symmetric; vectors[i] is the unit eigenvector for values[i]
+export function eigenSymmetric(A: number[][], tol = 1e-14, maxSweeps = 50) {
+	const n		= A.length;
+	const a		= A.map(r => r.slice());
+	const vt	= A.map((_, i) => A.map((_, j) => +(i === j)));
+
+	for (let sweep = 0; sweep < maxSweeps && offDiagonal(a) >= tol; sweep++) {
+		for (let p = 0; p < n; p++) {
+			for (let q = p + 1; q < n; q++) {
+				if (a[p][q]) {
+					const theta	= (a[q][q] - a[p][p]) / (2 * a[p][q]);
+					const t		= Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+					const c		= 1 / Math.sqrt(t * t + 1), s = t * c;
+					rotateCols(a, p, q, c, s);
+					rotateRows(a, p, q, c, s);
+					rotateRows(vt, p, q, c, s);
+				}
+			}
+		}
+	}
+	return {values: a.map((r, i) => r[i]), vectors: vt};
 }

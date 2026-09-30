@@ -1,11 +1,11 @@
-import { scalar, hasop, canop } from './core';
-import { Polynomial, PolynomialN, polyNType, coeffOps, sparseClean, integerPolynomial, squareFreeRationalRoots, WithMultiplicity, Factor, squareFreeFactorization } from './polynomial';
+import { scalar, hasop, canop } from './core.js';
+import { Polynomial, PolynomialN, polyNType, coeffOps, sparseClean, integerPolynomial, squareFreeRationalRoots, WithMultiplicity, Factor, squareFreeFactorization } from './polynomial.js';
 import { Matrix, makeVec, makeMat,
 	bareissOps, bareissType, permute, invpermute, LUDecomposeBareiss, LUDecomposeBareissN, LUSolveBareissN, LUSolveBareissTranspose,
-	computeMinimalPolynomial, copyFillHolesVec, similarityTransform0, fillHoles } from './linear';
-import real from './real';
-import rational, { canMakeRationalOps } from './rational';
-import gen, { Mod, ModFactory } from './gen';
+	computeMinimalPolynomial, copyFillHolesVec, similarityTransform0, fillHoles } from './linear.js';
+import real from './real.js';
+import rational, { canMakeRationalOps } from './rational.js';
+import gen, { Mod, ModFactory } from './gen.js';
 
 
 export class Extension<T> {

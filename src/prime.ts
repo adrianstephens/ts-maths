@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/no-this-alias */
 
-import { Heap, compare } from './core';
-import integer from './integer';
-import big from './big';
+import { Heap, compare } from './core.js';
+import integer from './integer.js';
+import big from './big.js';
 
 const smallPrimes	= [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37] as integer[];
 const MR64			= [2, 325, 9375, 28178, 450775, 9780504, 1795265022] as integer[];

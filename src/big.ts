@@ -1,5 +1,5 @@
-import { Operators } from "./core";
-import real from "./real";
+import { Operators } from './core.js';
+import real from './real.js';
 
 //-----------------------------------------------------------------------------
 // bigint

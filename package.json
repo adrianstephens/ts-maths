@@ -41,6 +41,21 @@
 			"require": "./dist/vector.js",
 			"import": "./esm/vector.js"
 		},
+		"./kvector": {
+			"types": "./dist/kvector.d.ts",
+			"require": "./dist/kvector.js",
+			"import": "./esm/kvector.js"
+		},
+		"./linear": {
+			"types": "./dist/linear.d.ts",
+			"require": "./dist/linear.js",
+			"import": "./esm/linear.js"
+		},
+		"./eigen": {
+			"types": "./dist/eigen.d.ts",
+			"require": "./dist/eigen.js",
+			"import": "./esm/eigen.js"
+		},
 		"./geometry": {
 			"types": "./dist/geometry.d.ts",
 			"require": "./dist/geometry.js",

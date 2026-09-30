@@ -1,6 +1,6 @@
 // Wedge product (exterior product) - clean, efficient implementation
-import { vscalar, vops } from './vector';
-import { toSubscript } from './string';
+import { vscalar, vops } from './vector.js';
+import { toSubscript } from './string.js';
 
 export interface Blade<T> {
 	k: number;

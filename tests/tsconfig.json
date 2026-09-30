@@ -2,6 +2,8 @@
 	"extends": "../tsconfig.json",
 	"compilerOptions": {
 		"outDir": ".",
+		"rootDir": ".",
+		"types": ["node"],
 		"paths": {
 			"src/*": [
 				"../dist/*"

@@ -1,6 +1,6 @@
-import { Operators } from './core';
-import real from './real';
-import integer from './integer';
+import { Operators } from './core.js';
+import real from './real.js';
+import integer from './integer.js';
 
 // Helper type to infer T from return types (avoids issues with permissive argument types like `param`)
 type InferOpsType<O> = O extends { from(n: number): infer T } ? T : never;
@@ -145,6 +145,18 @@ export function verticalArray(array: string[], style: VerticalStyle): string {
 		return left[i] + line + right[i];
 	}).join('\n');
 
+}
+
+// c is given as columns
+export function matrixString(c: unknown[][], style: VerticalStyle = verticalStyles.bigBraces): string {
+	const all = c.map(c => {
+		const col = c.map(String);
+		const width = Math.max(...col.map(s => s.length));
+		for (let i = 0; i < col.length; i++)
+			col[i] = col[i].padStart(width / 2, ' ').padEnd(width, ' ');
+		return col;
+	});
+	return verticalArray(Array.from({ length: all[0].length }, (_, r) => all.map(col => col[r]).join('  ')), style);
 }
 
 export function maybeParentheses(s: string) {

@@ -1,4 +1,4 @@
-import {arithmeticOps, hasop} from './core';
+import {arithmeticOps, hasop} from './core.js';
 
 interface WithZero<T> {
 	zero(): T;

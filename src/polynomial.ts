@@ -5,22 +5,22 @@ import {
 	arithmeticOps,	hasop0,	hasop, canop, 
 	scalar, scalarExt,	isScalar, isScalarExt,
 	asScalarT, sign, compare,
-} from './core';
+} from './core.js';
 
-import real from './real';
-import integer from './integer';
-import big from './big';
-import gen from './gen';
-import complex, { complexT, complexFor, complexOps } from './complex';
-import rational, { rationalB, rationalT, rationalOps, canMakeRationalOps } from './rational';
-import { factorisationI, factorisationB } from './prime';
+import real from './real.js';
+import integer from './integer.js';
+import big from './big.js';
+import gen from './gen.js';
+import complex, { complexT, complexFor, complexOps } from './complex.js';
+import rational, { rationalB, rationalT, rationalOps, canMakeRationalOps } from './rational.js';
+import { factorisationI, factorisationB } from './prime.js';
 
-import { toSuperscript } from './string';
+import { toSuperscript } from './string.js';
 
 export {PolyMod, PolyModFactory, Extension,	factorType,
 	factorOverQ, factorOverK, factorOverK_Q, factorOverK_I, factorSquareFreeOverK_Q, factorSquareFreeOverK_I,
 	interpolate, resultant, discriminant, sylvesterMatrix, partialFractions
-} from './factors';
+} from './factors.js';
 
 const sqrt3	= Math.sqrt(3);
 const defaultEpsilon = 1e-9;

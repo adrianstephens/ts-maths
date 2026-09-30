@@ -1,8 +1,8 @@
-import { Operators, arithmeticOps, hasop, isInstance, lazySlice, divmodto } from "./core";
-import real from './real';
-import big from './big';
-import gen from './gen';
-import { FractionOptions, fractionString, maybeParentheses } from "./string";
+import { Operators, arithmeticOps, hasop, isInstance, lazySlice, divmodto } from './core.js';
+import real from './real.js';
+import big from './big.js';
+import gen from './gen.js';
+import { FractionOptions, fractionString, maybeParentheses } from './string.js';
 
 export type rationalOps<T extends arithmeticOps<T>> = arithmeticOps<T> & hasop<'from'|'lt'|'sign'|'abs'|'ipow'> & divmodto<T>;
 export type canMakeRationalOps<T extends arithmeticOps<T>> = arithmeticOps<T> & hasop<'from'|'divmod'|'recip'|'lt'>;

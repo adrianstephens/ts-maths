@@ -1,6 +1,6 @@
-import { Operators, arithmeticOps, scalar, arrayOf, isType, hasop0, hasop, canop, divmodto, Immutable, builtinNumber } from "./core";
-import real from './real';
-import big from './big';
+import { Operators, arithmeticOps, scalar, arrayOf, isType, hasop0, hasop, canop, divmodto, Immutable, builtinNumber } from './core.js';
+import real from './real.js';
+import big from './big.js';
 
 //-----------------------------------------------------------------------------
 // Generics

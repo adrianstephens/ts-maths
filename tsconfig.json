@@ -1,5 +1,6 @@
 {
 	"compilerOptions": {
+		"composite": true,
 		"target": "esnext",
 		"module": "Node16",
 		"moduleResolution": "node16",

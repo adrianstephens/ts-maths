@@ -12,6 +12,7 @@ import {
 	mat,
 	ColumnType,
 } from '../dist/vector';
+import { eigenSymmetric } from '../dist/linear';
 
 // Compile-time guard: ensure matmul doesn't widen column keys to `string`.
 // This is a type-only assertion that will cause a TS error if matmul(float2x2, float2x2)
@@ -292,4 +293,57 @@ test('numeric inverse random 4x4', () => {
 		const I = A.matmul(A.inverse());
 		checkIdentity(I, 1e-8);
 	}
+});
+
+test('affine inverses', () => {
+	const a2 = float2x3(float2(2, 1), float2(-1, 3), float2(5, -4));
+	checkIdentity(float2x2(a2.x, a2.y).matmul(float2x2(a2.inverse().x, a2.inverse().y)));
+	assert(approx_equal(a2.inverse().mulPos(a2.mulPos(float2(0.5, 7))), float2(0.5, 7)), '2x3 inverse round trip');
+
+	const a3 = float3x4(float3(1, 2, 0), float3(0, 1, 3), float3(4, 0, 1), float3(5, 6, 7));
+	assert(approx_equal(a3.inverse().mulPos(a3.mulPos(float3(1, -2, 3))), float3(1, -2, 3)), '3x4 inverse round trip');
+	assert(a3.det() === float3x3(a3.x, a3.y, a3.z).det() && a2.det() === float2x2(a2.x, a2.y).det(), 'affine det is the linear part\'s');
+	expect(a3.to4x4().mul(float4(1, -2, 3, 1)).xyz).toEqual(a3.mulPos(float3(1, -2, 3)));
+	expect(a3.mulDir(float3(1, -2, 3))).toEqual(float3x3(a3.x, a3.y, a3.z).mul(float3(1, -2, 3)));
+	expect(a2.mulDir(float2(3, 1))).toEqual(float2x2(a2.x, a2.y).mul(float2(3, 1)));
+});
+
+test('3x3 closed forms', () => {
+	const m = float3x3(float3(1, 2, 3), float3(0, 1, 4), float3(5, 6, 0));
+	expect(m.transpose().x).toEqual(float3(1, 0, 5));
+	checkIdentity(m.matmul(m.adjoint()).scale(1 / m.det()));
+	assert(m.eq(m.transpose().transpose()) && !m.eq(m.transpose()), 'mat eq');
+	assert(m.flat().join() === '1,2,3,0,1,4,5,6,0', 'flat');
+});
+
+test('rotations and mirror', () => {
+	const t = 0.7, v = float3(1, 2, 3);
+	assert(approx_equal(float3.rotate(float3(1, 0, 0), t).mul(v), float3.rotateX(t).mul(v)), 'rotate about x');
+	assert(approx_equal(float3.rotate(float3(0, 1, 0), t).mul(v), float3.rotateY(t).mul(v)), 'rotate about y');
+	assert(approx_equal(float3.rotate(float3(0, 0, 1), t).mul(v), float3.rotateZ(t).mul(v)), 'rotate about z');
+	assert(approx_equal(float3.rotateZ(Math.PI / 2).mul(float3(1, 0, 0)), float3(0, 1, 0)), 'rotateZ is anticlockwise');
+	const n = normalise(float3(1, 1, 0));
+	assert(approx_equal(float3.mirror(n).mul(v), v.sub(n.scale(2 * v.dot(n)))), 'mirror');
+	assert(real.approx(float3.mirror(n).det(), -1, 1e-12), 'mirror det');
+});
+
+test('eigenSymmetric', () => {
+	const A = [[4, 1, 2], [1, 3, 0], [2, 0, 5]];
+	const {values, vectors} = eigenSymmetric(A);
+	values.forEach((l, i) => {
+		const x = vectors[i];
+		const Ax = A.map(r => r.reduce((s, a, k) => s + a * x[k], 0));
+		Ax.forEach((y, k) => assert(real.approx(y, l * x[k], 1e-9), `eigenpair ${i}`));
+	});
+});
+
+test('matmul keeps fixed-size class when columns match', () => {
+	const m = float3x3(float3(1, 2, 0), float3(0, 1, 3), float3(4, 0, 1));
+	const p: float3x3 = m.matmul(m);
+	expect(p.transpose().transpose().z).toEqual(p.z);
+	const a: float3x4 = float3x4(m.x, m.y, m.z, float3(5, 6, 7)).matmul(float4x4.identity());
+	expect(a.mulPos(float3(1, 1, 1))).toEqual(float3(10, 9, 11));
+	const e: float3.extent = new float3.extent();
+	e.add(float3(1, 2, 3));
+	expect(e.max).toEqual(float3(1, 2, 3));
 });

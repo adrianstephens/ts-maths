@@ -1,5 +1,5 @@
 
-import { float4, float3x3, float3, normalise } from "./vector";
+import { float4, float3x3, float3, normalise } from './vector.js';
 
 // Concatenate a float3 and a scalar into a float4
 function concat(v: float3, w: number): float4 {
@@ -198,7 +198,7 @@ export const unitQuaternion = Object.assign(
 		let scalex = 1 - t;
 		let scaley = Math.sign(cosom) * t;
 		if (Math.abs(cosom) < 0.99) {
-			const omega = Math.acos(cosom);
+			const omega = Math.acos(Math.abs(cosom));
 			scalex = Math.sin(scalex * omega);
 			scaley = Math.sin(scaley * omega);
 		}

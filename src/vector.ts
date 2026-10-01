@@ -605,6 +605,11 @@ class extentV<C extends vops<C>> {
 	clamp(p: C) {
 		return p.min(this.max).max(this.min);
 	}
+	addFrom<U extends Iterable<C>>(items: U) {
+		for (const i of items)
+			this.add(i);
+		return this;
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -680,10 +685,7 @@ class extent2 extends extentV<float2> {
 		return new extent2(centre.sub(half), centre.add(half));
 	}
 	static from<U extends Iterable<float2>>(items: U) {
-		const ext = new extent2;
-		for (const i of items)
-			ext.add(i);
-		return ext;
+		return (new extent2).addFrom(items);
 	}
 
 	constructor(
@@ -870,7 +872,10 @@ export const float3 = Object.assign(
 	mirror(n: float3) {
 		return float3x3(float3(1, 0, 0).sub(n.scale(2 * n.x)), float3(0, 1, 0).sub(n.scale(2 * n.y)), float3(0, 0, 1).sub(n.scale(2 * n.z)));
 	},
-	extent: class extends extentV<float3> {
+	extent: class C extends extentV<float3> {
+		static from<U extends Iterable<float2>>(items: U) {
+			return (new extent2).addFrom(items);
+		}
 		constructor(
 			min = float3(Infinity, Infinity, Infinity),
 			max = float3(-Infinity, -Infinity, -Infinity),

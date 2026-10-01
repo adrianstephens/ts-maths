@@ -66,11 +66,6 @@
 			"require": "./dist/polynomial.js",
 			"import": "./esm/polynomial.js"
 		},
-		"./linear": {
-			"types": "./dist/linear.d.ts",
-			"require": "./dist/linear.js",
-			"import": "./esm/linear.js"
-		},
 		"./gen": {
 			"types": "./dist/gen.d.ts",
 			"require": "./dist/gen.js",
@@ -132,5 +127,5 @@
 	],
 	"author": "Adrian Stephens",
 	"license": "MIT",
-	"version": "1.0.0"
+	"version": "1.1.0"
 }

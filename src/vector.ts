@@ -733,7 +733,7 @@ export namespace float2 {
 }
 
 export function sincos_half(sc: float2) {
-	return float2(Math.sqrt(0.5 * (1 + sc.x)), Math.sqrt(0.5 * (1 - sc.x) * (sc.y < 0 ? -1 : 1)));
+	return float2(Math.sqrt(0.5 * (1 + sc.x)), (sc.y < 0 ? -1 : 1) * Math.sqrt(0.5 * (1 - sc.x)));
 }
 
 // returns point on unit circle where |M.v| is largest
@@ -747,12 +747,12 @@ export function max_circle_point(m: float2x2) {
 
 // float2x2
 export type float2x2 = mat<float2, E2> & {
-	mulPos(v: float2): float2;
+	mulPos(v: vec<number, E2>): float2;
 };
 class _float2x2 extends matClass<float2, E2>() {
 	constructor(x: float2, y: float2)	{ super(); this.x = x; this.y = y; }
 	mul(v: vec<number, E2>)	{ return new _float2(this.x.x * v.x + this.y.x * v.y, this.x.y * v.x + this.y.y * v.y); }
-	mulPos(v: float2)	{ return this.mul(v); }
+	mulPos(v: vec<number, E2>)	{ return this.mul(v); }
 	det()				{ return this.x.cross(this.y); }
 	inverse(): this		{ const r = 1 / this.det(); return this.create(float2(this.y.y * r, -this.x.y * r), float2(-this.y.x * r, this.x.x * r)); }
 }
@@ -769,17 +769,17 @@ float2x2.prototype = _float2x2.prototype;
 
 // float2x3
 export type float2x3 = mat<float2, E3> & {
-	mulPos(v: float2): float2;
-	mulDir(v: float2): float2;
+	mulPos(v: vec<number, E2>): float2;
+	mulDir(v: vec<number, E2>): float2;
 	mulAffine(this: float2x3, b: float2x3|float2x2): float2x3;
 };
 
 class _float2x3 extends matClass<float2, E3>() {
 	constructor(x: float2, y: float2, z: float2)	{ super(); this.x = x; this.y = y; this.z = z; }
-	mul(v: vec<number, E3>)	{ return lin2x3(this, v.x, v.y, v.z); }
-	mulPos(v: float2) 		{ return lin2x3(this, v.x, v.y, 1); }
-	mulDir(v: float2) 		{ return lin2x3(this, v.x, v.y, 0); }
-	det()					{ return this.x.cross(this.y); }
+	mul(v: vec<number, E3>)		{ return lin2x3(this, v.x, v.y, v.z); }
+	mulPos(v: vec<number, E2>)	{ return lin2x3(this, v.x, v.y, 1); }
+	mulDir(v: vec<number, E2>)	{ return lin2x3(this, v.x, v.y, 0); }
+	det()						{ return this.x.cross(this.y); }
 	mulAffine(b: float2x3|float2x2): float2x3 { return mulAffine2x3(this, b); }
 	inverse(): this {
 		const i = float2x2(this.x, this.y).inverse();

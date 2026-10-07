@@ -146,6 +146,16 @@ export function distanceToT<T extends vops<T>>(b: shape<T>, distance: number, st
 //	line
 //-----------------------------------------------------------------------------
 
+// The even-odd crossing a segment (a, b) contributes to a horizontal ray cast from p towards +x: the per-edge test
+// both the polygon and the glyph-outline distance fields run, shared here so the two cannot drift apart. Half-open
+// in y, so a vertex shared by two edges is counted by the edge arriving at it and not by the one leaving it, and
+// taken only when p is left of the crossing, since the ray goes towards +x.
+export function crossesRay(px: number, py: number, ax: number, ay: number, bx: number, by: number): boolean {
+	const	ex = bx - ax, ey = by - ay, wx = px - ax, wy = py - ay;
+	const	c0 = py >= ay, c1 = py < by, c2 = ex * wy > ey * wx;
+	return (c0 && c1 && c2) || (!c0 && !c1 && !c2);
+}
+
 export class line<T extends vops<T>> implements shape<T> {
 	constructor(public p0: T, public p1: T) {}
 
@@ -159,11 +169,17 @@ export class line<T extends vops<T>> implements shape<T> {
 	lengthTo(t: number)	{ return t * this.len(); }
 	closestPoint(p: T) {
 		const   d = this.p1.sub(this.p0);
-		const   u = Math.max(Math.min(p.sub(this.p0).dot(d) / d.lensq(), 1), 0);
+		// a segment with no length has no direction to project onto -- the point itself is the answer -- and the
+		// `|| 1` is what keeps 0/0 from turning every distance from such a segment into NaN
+		const   u = Math.max(Math.min(p.sub(this.p0).dot(d) / (d.lensq() || 1), 1), 0);
 		return this.p0.add(d.scale(u));
 	}
+	distanceSq(p: T): number {
+		const	c = this.closestPoint(p).sub(p);
+		return c.lensq();
+	}
 	distanceToPoint(p: T): number {
-		return this.closestPoint(p).sub(p).len();
+		return Math.sqrt(this.distanceSq(p));
 	}
 	matrix() {
 		return {x: this.dir(), y: this.dir().perp(), z: this.p0};
@@ -174,6 +190,9 @@ export class line2 extends line<float2> {
 	intersection(b: line2, colinear = 1e-9) {
 		const	d = this.dir().cross(b.dir());
 		return Math.abs(d) < colinear ? mid(this.p0, b.p0) : this.evaluate(b.p0.sub(this.p0).cross(b.dir()) / d);
+	}
+	crossesRay(p: float2): boolean {
+		return crossesRay(p.x, p.y, this.p0.x, this.p0.y, this.p1.x, this.p1.y);
 	}
 }
 
@@ -243,8 +262,15 @@ export class bezier2<T extends vops<T>> implements shape<T> {
 		return new bezierSpline2<T>([this.c0, p0, cs, p1, this.c2]);
 	}
 	slice(t0: number, t1: number) {
-		const b = t0 ? this.split(t0)[1] : this;
-		return t1 === 1 ? b : b.split((t1 - t0) / (1 - t0))[0];
+		const b = t0 ? this.split(t0).get(1) : this;
+		return t1 === 1 ? b : b.split((t1 - t0) / (1 - t0)).get(0);
+	}
+	spline()	{
+		return Polynomial([
+			this.c0,	//t
+			this.c1.sub(this.c0).scale(2),	//t
+			this.c0.add(this.c2).sub(this.c1.scale(2)),	//t^2
+		]);
 	}
 }
 
@@ -282,11 +308,11 @@ export class bezier3<T extends vops<T>> implements shape<T> {
 		return new bezierSpline3([this.c0, cl1, cl2, cs, cr1, cr2, this.c3]);
 	}
 	slice(t0: number, t1: number) {
-		const b = t0 ? this.split(t0)[1] : this;
-		return t1 === 1 ? b : b.split((t1 - t0) / (1 - t0))[0];
+		const b = t0 ? this.split(t0).get(1) : this;
+		return t1 === 1 ? b : b.split((t1 - t0) / (1 - t0)).get(0);
 	}
 
-	spline()	{ 
+	spline()	{
 		return Polynomial([
 			this.c0,	//t
 			this.c1.sub(this.c0).scale(3),	//t
@@ -301,38 +327,52 @@ export class bezier3<T extends vops<T>> implements shape<T> {
 //-----------------------------------------------------------------------------
 
 abstract class spline<T extends vops<T>, S extends shape<T>> implements shape<T> {
-	[i: number]: S;
+	//[i: number]: S;
 
 	constructor(public control: T[]) {
-		return new Proxy(this, {
-			get: (target, prop: string | symbol) => {
-				const index = Number(prop);
-				return !isNaN(index) ? target.get(index) : Reflect.get(target, prop);
-			}
-		});
+		//return new Proxy(this, {
+		//	get: (target, prop: string | symbol) => {
+		//		const index = Number(prop);
+		//		return !isNaN(index) ? target.get(index) : Reflect.get(target, prop);
+		//	}
+		//});
 	}
 
 	abstract get length(): number;
 	abstract get(index: number): S;
 
+	[Symbol.iterator](): IterableIterator<S> {
+		let index = 0;
+		return {
+			next: () => {
+				return index < this.length
+					? { value: this.get(index++) as S, done: false }
+					: { value: undefined, done: true };
+			},
+			[Symbol.iterator]() {
+				return this;
+			}
+		};
+	}
+
 	evaluate(t: number) {
 		const t1 = t * this.length;
-		return this[Math.floor(t1)].evaluate(t1 % 1);
+		return this.get(Math.floor(t1)).evaluate(t1 % 1);
 	}
 	tangent(t: number) {
 		const t1 = t * this.length;
-		return this[Math.floor(t1)].tangent(t1 % 1);
+		return this.get(Math.floor(t1)).tangent(t1 % 1);
 	}
 	evaluateWithDir(t: number) {
 		const t1 = t * this.length;
-		return this[Math.floor(t1)].evaluateWithDir(t1 % 1);
+		return this.get(Math.floor(t1)).evaluateWithDir(t1 % 1);
 	}
 	lengthTo(t: number) {
 		const t1 = t * this.length;
 		let i = 0, sum = 0;
 		while (i + 1 < t1)
-			sum += this[i++].lengthTo(1);
-		return sum + this[i].lengthTo(t1 - i);
+			sum += this.get(i++).lengthTo(1);
+		return sum + this.get(i).lengthTo(t1 - i);
 	}
 }
 
@@ -362,11 +402,11 @@ export class bezierSpline2<T extends vops<T>> extends spline<T, bezier2<T>> {
 		const t0a = t0 * this.length, i0 = Math.floor(t0a);
 		const t1a = t1 * this.length, i1 = Math.floor(t1a);
 		if (i0 === i1) {
-			const b0 = this[i0].slice(t0a - i0, t1a - i0);
+			const b0 = this.get(i0).slice(t0a - i0, t1a - i0);
 			return new bezierSpline2([b0.c0, b0.c1, b0.c2]);
 		}
-		const b0 = this[i0].slice(t0a - i0, 1);
-		const b1 = this[i1].slice(0, t1a - i1);
+		const b0 = this.get(i0).slice(t0a - i0, 1);
+		const b1 = this.get(i1).slice(0, t1a - i1);
 		return new bezierSpline2([b0.c0, b0.c1, ...this.control.slice((i0 + 1) * 2, i1 * 2), b1.c0, b1.c1, b1.c2]);
 	}
 }
@@ -382,11 +422,11 @@ export class bezierSpline3<T extends vops<T>> extends spline<T, bezier3<T>> {
 		const t0a = t0 * this.length, i0 = Math.floor(t0a);
 		const t1a = t1 * this.length, i1 = Math.floor(t1a);
 		if (i0 === i1) {
-			const b0 = this[i0].slice(t0a - i0, t1a - i0);
+			const b0 = this.get(i0).slice(t0a - i0, t1a - i0);
 			return new bezierSpline3([b0.c0, b0.c1, b0.c2, b0.c3]);
 		}
-		const b0 = this[i0].slice(t0a - i0, 1);
-		const b1 = this[i1].slice(0, t1a - i1);
+		const b0 = this.get(i0).slice(t0a - i0, 1);
+		const b1 = this.get(i1).slice(0, t1a - i1);
 		return new bezierSpline3([b0.c0, b0.c1, b0.c2, ...this.control.slice((i0 + 1) * 3, i1 * 3), b1.c0, b1.c1, b1.c2, b1.c3]);
 	}
 }
@@ -430,8 +470,8 @@ export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : be
 	
 			if (p3.sub(p2).lensq() > tol2) {
 				const	c	= b3.split(0.5);
-				simple(c[0], half(max));
-				simple(c[1], max);
+				simple(c.get(0), half(max));
+				simple(c.get(1), max);
 				return;
 			}
 		}
@@ -447,8 +487,8 @@ export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : be
 			const	root = Math.min(...s2.realRoots().filter(t => t > 0 && t < 0.9));
 			if (root < 1) {
 				const	c	= b3.split(root);
-				simple(c[0], half(max));
-				checked(c[1], max);
+				simple(c.get(0), half(max));
+				checked(c.get(1), max);
 				return;
 			}
 		}
@@ -461,45 +501,31 @@ export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : be
 	inflections.forEach((t, i) => {
 		const	t0	= inflections[i - 1] ?? 0;
 		const	c	= rest.split((t - t0) / (1 - t0));
-		checked(c[0], p.length + (max - p.length) / (inflections.length + 1 - i));
-		rest	= c[1];
+		checked(c.get(0), p.length + (max - p.length) / (inflections.length + 1 - i));
+		rest	= c.get(1);
 	});
 	checked(rest, max);
 	return new bezierSpline2(p);
 }
 
-//-----------------------------------------------------------------------------
-//	approximate bezier3 by quadratics joined at implied midpoints (as TrueType)
-//-----------------------------------------------------------------------------
-
-// is the cubic with these control points everywhere within tol of the origin (p0 and p3 already are)
-function cubic_within(p0: float2, p1: float2, p2: float2, p3: float2, tol: number): boolean {
-	if (p1.len() <= tol && p2.len() <= tol)
-		return true;
-	const	m	= p0.add(p1.add(p2).scale(3)).add(p3).scale(0.125);
-	const	d	= p3.add(p2).sub(p1).sub(p0).scale(0.125);
-	return m.len() <= tol && cubic_within(p0, mid(p0, p1), m.sub(d), m, tol) && cubic_within(m, m.add(d), mid(p2, p3), p3, tol);
+// Unsigned squared distance from p to the quadratic Bezier through a, control point c, and b
+export function bezier2DistanceSq(p: float2, bez: bezier2<float2>): number {
+	const s	= bez.spline().sub(p);
+	const d = s.mul(s).map(c => c.x + c.y);
+	const ts = [0, 1, ...d.deriv().realRoots().filter(t => t > 0 && t < 1)];
+	return Math.min(...ts.map(t => d.evaluate(t)));
 }
 
-function quadratic_fits(b: bezier3<float2>, q0: float2, q1: float2, q2: float2, tol: number) {
-	const	d0	= q0.sub(b.c0), d3 = q2.sub(b.c3);
-	return d0.len() <= tol && d3.len() <= tol && cubic_within(d0, lerp(q0, q1, 2 / 3).sub(b.c1), lerp(q2, q1, 2 / 3).sub(b.c2), d3, tol);
-}
-
-function quadratic_spline(b: bezier3<float2>, n: number, tol: number) {
-	const	pieces	= Array.from({length: n}, (_, i) => b.slice(i / n, (i + 1) / n));
-	const	q		= n === 1
-		? [new line2(b.c0, b.c1).intersection(new line2(b.c3, b.c2))]
-		: pieces.map((p, i) => lerp(lerp(p.c0, p.c1, 1.5), lerp(p.c3, p.c2, 1.5), i / (n - 1)));
-	const	on		= [b.c0, ...q.slice(1).map((c, i) => mid(q[i], c)), b.c3];
-	return pieces.every((p, i) => quadratic_fits(p, on[i], q[i], on[i + 1], tol)) ? q : undefined;
-}
-
-// fewest off-curve control points whose quadratics, joined at the midpoints of adjacent controls, stay within tol of b
-export function cubic_to_quadratic(b: bezier3<float2>, tol: number): float2[] {
-	for (let n = 1; ; n++) {
-		const q = quadratic_spline(b, n, tol);
-		if (q)
-			return q;
+// The even-odd crossing multiplier a quadratic Bezier (a, c, b) contributes to a horizontal ray cast from p towards +x
+export function bezier2Crossings(p: float2, bez: bezier2<float2>): number {
+	const s = bez.spline().sub(p);
+	const x = s.map(c => c.x);
+	const y = s.map(c => c.y);
+	const dy = y.deriv();
+	let n = 0;
+	for (const t of y.realRoots()) {
+		if (t >= 0 && t < 1 && Math.abs(dy.evaluate(t)) > 1e-12 && x.evaluate(t) > 0)
+			++n;
 	}
+	return n;
 }

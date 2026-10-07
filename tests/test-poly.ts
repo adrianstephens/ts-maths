@@ -3,7 +3,7 @@ import { sequence } from '../dist/core';
 import { expect, test, assert, verify, approxArray, makeApproxArray } from './test';
 import { Polynomial, PolynomialN, legendreTable } from '../dist/polynomial';
 import {rational, rationalB} from '../dist/rational';
-import big from '../../big/dist/index';
+import * as big from '../../big/dist/index';
 
 function toleranceForDegree(deg: number, offset = -55, scale = 2.5) {
 	return Math.pow(2, deg * scale + offset);
@@ -20,7 +20,12 @@ test('sparse', () => {
 			poly = poly.mul(makePoly(j, gap));
 			console.log(String(poly));
 			const roots = poly.realRoots();
-			const expected = gap % 2 ? sequence(j, 1) : [...sequence(j, -1, -1).reverse(), ...sequence(j, 1)];
+			// each root is the gap-th root of 1..j -- not of the constant itself -- and the gap of an even
+			// gap brings its negative along too, an odd gap's negative roots not being real
+			const root = (i: number) => Math.pow(i, 1 / gap);
+			const expected = gap % 2
+				? sequence(j, 1).map(root)
+				: [...sequence(j, 1).map(i => -root(i)).reverse(), ...sequence(j, 1).map(root)];
 			verify(roots.map(r=>+r), expected, makeApproxArray(2e-7));
 		}
 	}

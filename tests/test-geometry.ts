@@ -1,6 +1,6 @@
 import { assert, test } from './test';
 import { float2 } from '../dist/vector';
-import { bezier2, bezier3, cubic_to_quadratic, reduce_spline } from '../dist/geometry';
+import { bezier2, bezier3, reduce_spline } from '../dist/geometry';
 
 const cubics = [
 	new bezier3(float2(297, 511), float2(234, 511), float2(151, 462), float2(151, 364)),	// quarter arc
@@ -21,18 +21,6 @@ test('bezier3.spline matches evaluate', () => {
 		const s = c.spline();
 		for (const t of [0, 0.3, 0.8, 1])
 			assert(s.c.reduce((a, k, i) => a.add(k.scale(t ** i)), float2(0, 0)).sub(c.evaluate(t)).len() < 1e-9);
-	}
-});
-
-test('cubic_to_quadratic stays within tol and keeps end tangents', () => {
-	for (const tol of [0.1, 1, 4]) {
-		for (const c of cubics) {
-			const q		= cubic_to_quadratic(c, tol);
-			const on	= [c.c0, ...q.slice(1).map((x, i) => x.add(q[i]).scale(0.5)), c.c3];
-			assert(distance(c, q.map((x, i) => new bezier2(on[i], x, on[i + 1]))) <= tol, `within ${tol}`);
-			assert(Math.abs(q[0].sub(c.c0).cross(c.c1.sub(c.c0))) < 1e-6 * c.c1.sub(c.c0).lensq(), 'start tangent');
-			assert(Math.abs(q[q.length - 1].sub(c.c3).cross(c.c2.sub(c.c3))) < 1e-6 * c.c2.sub(c.c3).lensq(), 'end tangent');
-		}
 	}
 });
 

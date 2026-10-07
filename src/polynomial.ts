@@ -1922,10 +1922,16 @@ function normPolyRealRootsN(k: number[], epsilon: number): number[] {
 	function checkEven(k: number[]) {
 		const gcd = gcdPowers(k, true);
 		if (gcd > 1) {
-			const r = normal(onlyPowers(k, gcd));
-			return (gcd % 2) === 0
-				? [...r.map(r => -r).reverse(), ...r]
-				: r;
+			// k(t) = P(t^gcd), so what normal() finds are the roots of P -- the values of t^gcd, not of t. Each
+			// has to be brought back down by its gcd-th root (the square root the gcd == 2 case used to spell
+			// out, until generalising it to arbitrary gcd dropped it). Only an odd gcd has a real root for a
+			// negative value, and an even one needs the value positive to have any
+			const u = normal(onlyPowers(k, gcd));
+			if ((gcd % 2) === 0) {
+				const r = u.filter(r => r > 0).map(r => Math.pow(r, 1 / gcd));
+				return [...r.map(r => -r).reverse(), ...r];
+			}
+			return u.map(r => Math.sign(r) * Math.pow(Math.abs(r), 1 / gcd));
 		}
 
 		return normal(k);
@@ -1960,20 +1966,20 @@ function normPolyRealRootsN(k: number[], epsilon: number): number[] {
 					const	c		= Math.cos(angle), s = Math.sin(angle);
 					const	rf		= Math.sqrt(f);
 					return [
-						-2 * rf * c - e,
-						 rf * (c + sqrt3 * s) - e,
-						 rf * (c - sqrt3 * s) - e,
+						2 * rf * c - e,
+						-rf * (c + sqrt3 * s) - e,
+						-rf * (c - sqrt3 * s) - e,
 					].sort((a, b) => a - b);
 			
 				} else if (h > 0) {
 					//1 real root, 2 imaginary (y + iz) & (y - iz)
 					const	rh = Math.sqrt(h);
-					const	x = Math.pow(g + rh, 1 / 3);
-					const	y = Math.pow(g - rh, 1 / 3);
+					const	x = Math.cbrt(g + rh);
+					const	y = Math.cbrt(g - rh);
 					return [x + y - e, /*-0.5 * (x + y) - e,	sqrt3 / 2 * (x - y)*/];
 				} else {
 					//3 real and equal
-					return [Math.pow(-k[0], 1 / 3)];
+					return [Math.cbrt(-k[0])];
 				}
 			}
 			case 4: {
@@ -2307,10 +2313,17 @@ function normPolyComplexRootsN(k: number[], epsilon: number): complex[] {
 		if (k[1] === 0) {
 			const gcd = gcdPowers(k, true);
 			if (gcd > 1) {
-				const r = normal(onlyPowers(k, gcd));
-				return (gcd % 2) === 0
-					? [...r.map(r => r.neg()).reverse(), ...r]
-					: r;
+				// k(t) = P(t^gcd), so every gcd-th root of each root u of P is a root of k: the principal one
+				// rpow gives, turned through all gcd-th roots of unity. The real solve above keeps only the real
+				// ones of those -- one for an odd gcd, a +/- pair for an even one
+				const turn = complex.fromPolar(1, 2 * Math.PI / gcd);
+				return normal(onlyPowers(k, gcd)).flatMap(u => {
+					const root	= u.rpow(1, gcd);
+					const roots	= [root];
+					for (let j = 1, z = root.mul(turn); j < gcd; j++, z = z.mul(turn))
+						roots.push(z);
+					return roots;
+				});
 			}
 		}
 		return normal(k);
@@ -2350,12 +2363,12 @@ function normPolyComplexRootsN(k: number[], epsilon: number): complex[] {
 				} else if (h > 0) {
 					//1 real root, 2 imaginary (y + iz) & (y - iz)
 					const	rh = Math.sqrt(h);
-					const	x = Math.pow(g + rh, 1 / 3);
-					const	y = Math.pow(g - rh, 1 / 3);
+					const	x = Math.cbrt(g + rh);
+					const	y = Math.cbrt(g - rh);
 					return [complex(x + y - e), ...complex.conjugatePair(complex(-0.5 * (x + y) - e, sqrt3 / 2 * (x - y)))];
 				} else {
 					//3 real and equal
-					return [complex(Math.pow(-k[0], 1 / 3))];
+					return [complex(Math.cbrt(-k[0]))];
 				}
 			}
 			case 4: {
@@ -2407,10 +2420,17 @@ function normPolyComplexRootsT<T extends scalarExt<T> & hasop<'mag'>>(k: T[], ep
 		if (k[1]?.sign() === 0) {
 			const gcd = gcdPowersT(k, true);
 			if (gcd > 1) {
-				const r = normal(onlyPowers(k, gcd));
-				return (gcd % 2) === 0
-					? [...r.map(r => r.neg()).reverse(), ...r]
-					: r;
+				// as in the numeric solve above: each root u of P carries every gcd-th root of itself, so the
+				// principal one is turned through the gcd-th roots of unity to reach them all
+				const t		= 2 * Math.PI / gcd;
+				const turn	= complexT(k[0].from(Math.cos(t)), k[0].from(Math.sin(t)));
+				return normal(onlyPowers(k, gcd)).flatMap(u => {
+					const root	= u.rpow(1, gcd);
+					const roots	= [root];
+					for (let j = 1, z = root.mul(turn); j < gcd; j++, z = z.mul(turn))
+						roots.push(z);
+					return roots;
+				});
 			}
 		}
 		return normal(k);

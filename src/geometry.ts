@@ -13,7 +13,6 @@ function NewtonRaphson(F: (t: number) => number, F_prime: (t: number) => number,
 	return t;
 }
 
-
 /*
 function GaussLegendre(t: number, F: (x: number) => number, n: number) {
     const weights = computeWeights(n);
@@ -150,10 +149,10 @@ export function distanceToT<T extends vops<T>>(b: shape<T>, distance: number, st
 // both the polygon and the glyph-outline distance fields run, shared here so the two cannot drift apart. Half-open
 // in y, so a vertex shared by two edges is counted by the edge arriving at it and not by the one leaving it, and
 // taken only when p is left of the crossing, since the ray goes towards +x.
-export function crossesRay(px: number, py: number, ax: number, ay: number, bx: number, by: number): boolean {
-	const	ex = bx - ax, ey = by - ay, wx = px - ax, wy = py - ay;
-	const	c0 = py >= ay, c1 = py < by, c2 = ex * wy > ey * wx;
-	return (c0 && c1 && c2) || (!c0 && !c1 && !c2);
+export function crossesRay(p: float2, a: float2, b: float2): boolean {
+	const	e = b.sub(a), w = p.sub(a);
+	const	c0 = p.y >= a.y;
+	return c0 === (p.y < b.y) && c0 === (e.x * w.y > e.y * w.x);
 }
 
 export class line<T extends vops<T>> implements shape<T> {
@@ -168,11 +167,14 @@ export class line<T extends vops<T>> implements shape<T> {
 	}
 	lengthTo(t: number)	{ return t * this.len(); }
 	closestPoint(p: T) {
-		const   d = this.p1.sub(this.p0);
+		const   d = this.dir();
 		// a segment with no length has no direction to project onto -- the point itself is the answer -- and the
 		// `|| 1` is what keeps 0/0 from turning every distance from such a segment into NaN
 		const   u = Math.max(Math.min(p.sub(this.p0).dot(d) / (d.lensq() || 1), 1), 0);
 		return this.p0.add(d.scale(u));
+	}
+	side(p: T) {
+		return this.dir().cross(p.sub(this.p0));
 	}
 	distanceSq(p: T): number {
 		const	c = this.closestPoint(p).sub(p);
@@ -191,9 +193,15 @@ export class line2 extends line<float2> {
 		const	d = this.dir().cross(b.dir());
 		return Math.abs(d) < colinear ? mid(this.p0, b.p0) : this.evaluate(b.p0.sub(this.p0).cross(b.dir()) / d);
 	}
-	crossesRay(p: float2): boolean {
-		return crossesRay(p.x, p.y, this.p0.x, this.p0.y, this.p1.x, this.p1.y);
+	crossings(p: float2): boolean {
+		return crossesRay(p, this.p0, this.p1);
 	}
+	support(dir: float2): number {
+		const d = this.dir();
+		const t = dir.cross( d);
+		return t > 0 ? this.p0.cross(d) / t : Infinity;
+	}
+
 }
 
 
@@ -218,26 +226,111 @@ export class circle implements shape<float2> {
 	}
 }
 
+export class ellipse implements shape<float2> {
+	constructor(public centre: float2, public radii: float2) {}
+	evaluate(t: number) {
+		return this.centre.add(float2.cossin(t * Math.PI * 2).mul(this.radii));
+	}
+	tangent(t: number) {
+		return float2.cossin((t + .25) * Math.PI * 2).mul(this.radii).scale(Math.PI * 2);
+	}
+	evaluateWithDir(t: number) {
+		const cs = float2.cossin(t * Math.PI * 2).mul(this.radii);
+		return {pos: this.centre.add(cs), dir: cs.perp().scale(Math.PI * 2)};
+	}
+	lengthTo(t: number) {
+		return GaussLegendre(t, u => this.tangent(u).len(), weights5);
+	}
+	contains(p: float2): boolean {
+		const d = p.sub(this.centre).div(this.radii);
+		return d.lensq() <= 1;
+	}
+}
+
+// The points u of the unit circle whose images under e include every local minimum of the distance to p round the whole
+// ellipse (and, inside the evolute, its other stationary points too). p is in the space where the ellipse is the unit circle
+export function ellipseStationary(radii: float2, p: float2): float2[] {
+	let		a = radii.x, b = radii.y;
+
+	if (Math.abs(a - b) < 1e-6 * Math.max(a, b)) {
+		// a circle: the nearest point is in the direction of p
+		return [normalise(p)];
+	}
+
+	// (https://iquilezles.org/articles/ellipsedist/);
+	// by symmetry work in the first quadrant, with x the smaller coordinate
+	const	signs	= float2(p.x < 0 ? -1 : 1,	p.y < 0 ? -1 : 1);
+	let		x		= Math.abs(p.x), y = Math.abs(p.y);
+	const	swap	= x > y;
+	if (swap)
+		[x, y, a, b]	= [y, x, b, a];
+
+	const	pts: float2[] = [];
+	const	add = (cc: number, si: number) => pts.push((swap ? float2(si, cc) : float2(cc, si)).mul(signs));
+
+	const	k	= b * b - a * a;
+	const	m	= a * a * x / k, m2 = m * m;
+	const	n	= b * b * y / k, n2 = n * n;
+	const	c	= (m2 + n2 - 1) / 3, c2 = c * c, c3 = c2 * c;
+	const	d	= c3 + m2 * n2;
+	const	q	= d + m2 * n2;
+	const	g	= m + m * n2;
+
+	if (d < 0) {
+		// inside the evolute: four real roots, which are the signed sums of the same three square roots, the signs
+		// flipped in pairs. The sine follows from the stationarity condition s = n c / (c + m)
+		const 	h	= Math.acos(q / c3) / 3;
+		const 	s	= Math.cos(h) + 2;
+		const 	t	= Math.sin(h) * Math.sqrt(3);
+		const 	rx	= Math.sqrt(m2 - c * (s + t)) * (k < 0 ? -1 : 1);
+		const 	ry	= Math.sqrt(m2 - c * (s - t));
+		const	w	= Math.abs(g) / (rx * ry) * (k < 0 ? -1 : 1);
+		for (const R of [ry + rx + w, ry - rx - w, -ry + rx - w, -ry - rx + w]) {
+			const	cc = (R - m) / 2;
+			if (cc >= -1 - 1e-9 && cc <= 1 + 1e-9) {
+				const	cl = Math.min(Math.max(cc, -1), 1), si = Math.sqrt(1 - cl * cl), sg = n * cl * (cl + m);
+				if (sg >= 0)
+					add(cl, si);
+				if (sg <= 0)
+					add(cl, -si);
+			}
+		}
+	} else {
+		const	h	= 2 * m * n * Math.sqrt(d);
+		const	s	= Math.cbrt(q + h);
+		const	t	= c2 / s;
+		const	rx	= -(s + t) - 4 * c + 2 * m2;
+		const	ry	= (s - t) * Math.sqrt(3);
+		const	rm	= Math.hypot(rx, ry);
+		const 	co	= ((ry / Math.sqrt(rm - rx) + 2 * g / rm) - m) / 2;
+		if (isFinite(co)) {
+			const	cc	= Math.min(Math.max(co, 0), 1);
+			add(cc, Math.sqrt(1 - cc * cc));
+		}
+	}
+	return pts;
+}
+
 //-----------------------------------------------------------------------------
 //	beziers
 //-----------------------------------------------------------------------------
 
 export class bezier2<T extends vops<T>> implements shape<T> {
 	constructor(public c0: T, public c1: T, public c2: T) {}
-	public evaluate(t: number) {
+	evaluate(t: number) {
 		return this.c0.scale((1 - t) * (1 - t)).add(this.c1.scale(2 * t * (1 - t))).add(this.c2.scale(t * t));
 	}
-	public tangent(t: number) {
+	tangent(t: number) {
 		return this.c0.scale(2 * t - 2).add(this.c1.scale(2 - t * 4)).add(this.c2.scale(t * 2));
 	}
-	public evaluateWithDir(t: number) {
+	evaluateWithDir(t: number) {
 		return {
 			pos: this.evaluate(t),
 			dir: this.tangent(t)
 		};
 	}
 	lengthTo(t: number) {
-		return GaussLegendre(t, (u: number) => this.tangent(u).len(), weights5);
+		return GaussLegendre(t, u => this.tangent(u).len(), weights5);
 	/*
 		// Compute intermediate vectors
 
@@ -276,19 +369,19 @@ export class bezier2<T extends vops<T>> implements shape<T> {
 
 export class bezier3<T extends vops<T>> implements shape<T> {
 	constructor(public c0: T, public c1: T, public c2: T, public c3: T) {}
-	public evaluate(t: number) {
+	evaluate(t: number) {
 		const u  = 1 - t;
 		const u2 = u * u;
 		const t2 = t * t;
 		return this.c0.scale(u2 * u).add(this.c1.scale(3 * t * u2)).add(this.c2.scale(3 * t2 * u)).add(this.c3.scale(t2 * t));
 	}
-	public tangent(t: number) {
+	tangent(t: number) {
 		const u  = 1 - t;
 		const u2 = u * u;
 		const t2 = t * t;
 		return this.c0.scale(-3 * u2).add(this.c1.scale(3 * (1 - 4 * t + 3 * t2))).add(this.c2.scale(3 * t * (2 - 3 * t))).add(this.c3.scale(3 * t2));
 	}
-	public evaluateWithDir(t: number) {
+	evaluateWithDir(t: number) {
 		return {
 			pos: this.evaluate(t),
 			dir: this.tangent(t)
@@ -296,7 +389,7 @@ export class bezier3<T extends vops<T>> implements shape<T> {
 	}
 
 	lengthTo(t: number): number {
-		return GaussLegendre(t, (u: number) => this.tangent(u).len(), weights5);
+		return GaussLegendre(t, u => this.tangent(u).len(), weights5);
 	}
 	split(t = 0.5) {
 		const	h	= lerp(this.c1,	this.c2,	t),
@@ -327,16 +420,7 @@ export class bezier3<T extends vops<T>> implements shape<T> {
 //-----------------------------------------------------------------------------
 
 abstract class spline<T extends vops<T>, S extends shape<T>> implements shape<T> {
-	//[i: number]: S;
-
-	constructor(public control: T[]) {
-		//return new Proxy(this, {
-		//	get: (target, prop: string | symbol) => {
-		//		const index = Number(prop);
-		//		return !isNaN(index) ? target.get(index) : Reflect.get(target, prop);
-		//	}
-		//});
-	}
+	constructor(public control: T[]) {}
 
 	abstract get length(): number;
 	abstract get(index: number): S;
@@ -389,6 +473,52 @@ export class polygon<T extends vops<T>> extends spline<T, line<T>> {
 		const i1 = Math.floor(t1 * this.length);
 		return new bezierSpline2([p0, ...this.control.slice(i0 + 1, i1 + 1), p1]);
 	}
+
+	// the two coordinate axes to flatten onto: for 3D, drop the axis the Newell normal points along most
+	private axes(): [number, number] {
+		const v = this.control.map(c => c._values);
+		if (v[0].length === 2)
+			return [0, 1];
+		const n = [0, 0, 0];
+		v.forEach((a, k) => {
+			const b = v[(k + 1) % v.length];
+			n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+			n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+			n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+		});
+		const m = n.map(Math.abs), d = m.indexOf(Math.max(...m));
+		return d === 0 ? [1, 2] : d === 1 ? [0, 2] : [0, 1];
+	}
+
+	private flatten(p: T) {
+		const [i, j] = this.axes();
+		return {
+			pts: this.control.map(c => float2(c._values[i], c._values[j])),
+			q: float2(p._values[i], p._values[j])
+		};
+	}
+
+	// even-odd: works for concave polygons; for 3D, p is tested against the polygon projected along its dominant normal axis
+	inside(p: T) {
+		const {pts, q} = this.flatten(p);
+		return pts.reduce((odd, a, k) => odd !== crossesRay(q, a, pts[(k + 1) % pts.length]), false);
+	}
+
+	// only valid for convex polygons: p must lie on the same side of every edge
+	convexInside(p: T) {
+		const {pts, q} = this.flatten(p);
+		let sign = 0;
+		for (let k = 0; k < pts.length; k++) {
+			const a = pts[k], c = pts[(k + 1) % pts.length].sub(a).cross(q.sub(a));
+			if (c !== 0) {
+				if (sign && (c > 0) !== (sign > 0))
+					return false;
+				sign = c;
+			}
+		}
+		return true;
+	}
+
 }
 
 export class bezierSpline2<T extends vops<T>> extends spline<T, bezier2<T>> {
@@ -508,16 +638,21 @@ export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : be
 	return new bezierSpline2(p);
 }
 
-// Unsigned squared distance from p to the quadratic Bezier through a, control point c, and b
-export function bezier2DistanceSq(p: float2, bez: bezier2<float2>): number {
+// The parameter of the point of a quadratic or cubic Bezier nearest p, and its squared distance
+export function bezierClosest(p: float2, bez: bezier2<float2> | bezier3<float2>) {
 	const s	= bez.spline().sub(p);
 	const d = s.mul(s).map(c => c.x + c.y);
-	const ts = [0, 1, ...d.deriv().realRoots().filter(t => t > 0 && t < 1)];
-	return Math.min(...ts.map(t => d.evaluate(t)));
+	const t = [0, 1, ...d.deriv().realRoots().filter(t => t > 0 && t < 1)].reduce((a, b) => d.evaluate(b) < d.evaluate(a) ? b : a);
+	return {t, distSq: d.evaluate(t)};
 }
 
-// The even-odd crossing multiplier a quadratic Bezier (a, c, b) contributes to a horizontal ray cast from p towards +x
-export function bezier2Crossings(p: float2, bez: bezier2<float2>): number {
+// Unsigned squared distance from p to the quadratic or cubic Bezier through a, control point c, and b
+export function bezierDistanceSq(p: float2, bez: bezier2<float2> | bezier3<float2>): number {
+	return bezierClosest(p, bez).distSq;
+}
+
+// The number of crossings quadratic or cubic Bezier contributes to a horizontal ray cast from p towards +x
+export function bezierCrossings(p: float2, bez: bezier2<float2> | bezier3<float2>): number {
 	const s = bez.spline().sub(p);
 	const x = s.map(c => c.x);
 	const y = s.map(c => c.y);

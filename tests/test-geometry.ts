@@ -1,6 +1,6 @@
 import { assert, test } from './test';
-import { float2 } from '../dist/vector';
-import { bezier2, bezier3, reduce_spline } from '../dist/geometry';
+import { float2, float3 } from '../dist/vector';
+import { bezier2, bezier3, bezierClosest, polygon, reduce_spline } from '../dist/geometry';
 
 const cubics = [
 	new bezier3(float2(297, 511), float2(234, 511), float2(151, 462), float2(151, 364)),	// quarter arc
@@ -29,4 +29,24 @@ test('reduce_spline returns a whole spline from c0 to c3', () => {
 		const r = reduce_spline(c, 100, 1);
 		assert(r.control[0] === c.c0 && r.control[r.control.length - 1] === c.c3 && Number.isInteger(r.length));
 	}
+});
+
+test('polygon.inside is even-odd and convexInside needs convexity', () => {
+	const dart = new polygon([float2(0, 0), float2(4, 0), float2(4, 4), float2(2, 1), float2(0, 4)]);
+	assert(dart.inside(float2(1, 1)) && !dart.inside(float2(2, 3)) && !dart.inside(float2(5, 1)));
+	const sq = new polygon([float2(0, 0), float2(2, 0), float2(2, 2), float2(0, 2)]);
+	assert(sq.convexInside(float2(1, 1)) && !sq.convexInside(float2(3, 1)));
+});
+
+test('polygon.inside flattens a planar 3D polygon', () => {
+	const sq = new polygon([float3(0, 0, 1), float3(2, 0, 1), float3(2, 2, 1), float3(0, 2, 1)]);
+	assert(sq.inside(float3(1, 1, 1)) && !sq.inside(float3(3, 1, 1)) && sq.convexInside(float3(1, 1, 1)));
+});
+
+test('bezierClosest finds the nearest point of a quadratic or a cubic', () => {
+	for (const c of [new bezier2(float2(0, 0), float2(50, 100), float2(100, 0)), cubics[0], cubics[2]])
+		for (const t of [0.1, 0.4, 0.75]) {
+			const r = bezierClosest(c.evaluate(t), c);
+			assert(r.distSq < 1e-9 && c.evaluate(r.t).sub(c.evaluate(t)).len() < 1e-4);
+		}
 });

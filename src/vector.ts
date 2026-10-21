@@ -98,7 +98,12 @@ function make_swizzles4<T, T2, T3, T4>(fields: readonly string[], make2: (x: T, 
 // vector operations
 //-----------------------------------------------------------------------------
 
-export interface vops<C extends vops<C, S>, S = any> extends arithmeticOps<C, S> {
+type crossResult<C, S = scalarOf<C>> =
+	C extends {w: any}	? never
+	: C extends {z: any}	? C
+	: S;
+
+export interface vops<C extends vops<C, S>, S = any> extends arithmeticOps<C, S>, hasop<'abs'|'min'|'max'|'eq'> {
 //export interface vops<C extends vops<C, S>, S = any> extends ops<C, S> {
 	create(...args: S[]): C;
 	_values:			S[];
@@ -115,6 +120,7 @@ export interface vops<C extends vops<C, S>, S = any> extends arithmeticOps<C, S>
 	min(b: C):			C;
 	max(b: C):			C;
 	eq(b: C):			boolean;
+	
 	dot(b: C):			S;
 	perp():				C;
 
@@ -126,6 +132,7 @@ export interface vops<C extends vops<C, S>, S = any> extends arithmeticOps<C, S>
 	selfAdd(b: C): 		void;
 	selfSub(b: C): 		void;
 	clamp(min: C, max: C):	C;
+	cross(b: C): 		crossResult<C, S>;
 }
 
 type scalarOf<C> = C extends vops<any, infer S> ? S : number;
@@ -184,10 +191,10 @@ abstract class vecBase<E extends string> implements vops<vector<E>, number> {
 	selfAdd(b: vector<E>) 	{ const v = this.asVec(); for (const k of this.keys()) v[k] += b[k]; }
 	selfSub(b: vector<E>) 	{ const v = this.asVec(); for (const k of this.keys()) v[k] -= b[k]; }
 	clamp(min: vector<E>, max: vector<E>) 	{ return this.max(min).min(max); }
-	cross(b: vector<E>) {
+	cross(b: vector<E>): crossResult<vector<E>, number> {
 		switch (this.keys().length) {
-			case 2:	return _cross2(this._values, b._values);
-			case 3:	return this.create(..._cross3(this._values, b._values));
+			case 2:	return _cross2(this._values, b._values) as crossResult<vector<E>, number>;
+			case 3:	return this.create(..._cross3(this._values, b._values)) as crossResult<vector<E>, number>;
 			default: throw new Error('cross product needs 2 or 3 dimensions');
 		}
 	}
@@ -277,10 +284,10 @@ export class vecImpT<T extends vscalar<T>, E extends string> implements vops<vec
 
 	clamp(min: vector<E, T>, max: vector<E, T>) 	{ return this.max(min).min(max); }
 
-	cross(b: vector<E, T>) {
+	cross(b: vector<E, T>): crossResult<vector<E, T>, T> {
 		switch (this.keys().length) {
-			case 2:	return _cross2T(this._values, b._values);
-			case 3: return this.create(..._cross3T(this._values, b._values));
+			case 2:	return _cross2T(this._values, b._values) as crossResult<vector<E, T>, T>;
+			case 3: return this.create(..._cross3T(this._values, b._values)) as crossResult<vector<E, T>, T>;
 			default: throw new Error('cross product needs 2 or 3 dimensions');
 		}
 	}
@@ -352,6 +359,11 @@ export class floatN extends Array<number> implements vops<floatN, number> {
 	selfAdd(b: floatN) 		{ for (const i in this) this[i] += b[i]; }
 	selfSub(b: floatN) 		{ for (const i in this) this[i] -= b[i]; }
 	clamp(min: floatN, max: floatN) 	{ return this.max(min).min(max); }
+	cross(b: floatN): number {
+		if (this.length !== 2 || b.length !== 2)
+			throw new Error('cross product needs 2D vectors');
+		return _cross2(this, b);
+	}
 
 	toString() 				{ return '('+this.join(', ')+')'; }
 	[Symbol.for("debug.description")]() { return this.toString(); }
@@ -579,6 +591,9 @@ export function mulExt<C extends vops<C>, R extends string>(a: matOps<C, R>, v: 
 class extentV<C extends vops<C>> {
 	constructor(public min: C, public max: C) {
 	}
+	empty() {
+		return this.min.min(this.max).eq(this.max);
+	}
 	extent() {
 		return this.max.sub(this.min);
 	}
@@ -592,6 +607,12 @@ class extentV<C extends vops<C>> {
 	combine(b: extentV<C>) {
 		this.min = this.min.min(b.min);
 		this.max = this.max.max(b.max);
+	}
+	union(b: extentV<C>) {
+		return new extentV(this.min.min(b.min), this.max.max(b.max));
+	}
+	intersect(b: extentV<C>) {
+		return new extentV(this.min.max(b.min), this.max.min(b.max));
 	}
 	encompasses(b: extentV<C>) {
 		return this.min.min(b.min).eq(this.min) && this.max.max(b.max).eq(this.max);
@@ -710,6 +731,7 @@ export const float2 = Object.assign(
 		return new _float2(x, y);
 	}, {
 	// statics
+	load(i: Iterable<number>)	{ const [x, y] = i; return float2(x, y); },
 	broadcast(x: number) 	{ return float2(x, x); },
 	zero()					{ return float2.broadcast(0); },
 	cossin(angle: number)	{ return float2(Math.cos(angle), Math.sin(angle)); },
@@ -842,6 +864,7 @@ export const float3 = Object.assign(
 		return new _float3(x, y, z);
 	}, {
 	// statics
+	load(i: Iterable<number>)	{ const [x, y, z] = i; return float3(x, y, z); },
 	broadcast(x: number)	{ return float3(x, x, x); },
 	zero()					{ return float3.broadcast(0); },
 	translate(w: float3)	{ return float3x4(float3(1, 0, 0), float3(0, 1, 0), float3(0, 0, 1), w); },
@@ -941,12 +964,12 @@ export function orthonormalise(view: vec<float3, E3>) {
 	view.y = normalise(view.z.cross(view.x));
 }
 
-
 // float3x4
 export type float3x4 = mat<float3, E4> & {
 	mulPos(v: float3): float3;
 	mulDir(v: float3): float3;
 	mulAffine(this: float3x4, b: float3x4|float3x3): float3x4;
+	inverseOrthonormal(): float3x4;
 	to4x4(): float4x4;
 }
 class _float3x4 extends matClass<float3, E4>() {
@@ -959,6 +982,15 @@ class _float3x4 extends matClass<float3, E4>() {
 	inverse(): this {
 		const i = float3x3(this.x, this.y, this.z).inverse();
 		return this.create(i.x, i.y, i.z, i.mul(this.w).neg());
+	}
+	// The inverse of a transform whose rotation is orthonormal -- a rigid transform, or any transform that has been
+	// orthonormalised. The rotation inverts by transposing, which is cheaper and more exact than inverse(), and the
+	// translation is turned back by it. The rotation being orthonormal is all that is assumed.
+	inverseOrthonormal(): this {
+		const x = float3(this.x.x, this.y.x, this.z.x);
+		const y = float3(this.x.y, this.y.y, this.z.y);
+		const z = float3(this.x.z, this.y.z, this.z.z);
+		return this.create(x, y, z, x.scale(this.w.x).add(y.scale(this.w.y)).add(z.scale(this.w.z)).neg());
 	}
 	to4x4() {
 		return float4x4(float4(this.x.x, this.x.y, this.x.z, 0), float4(this.y.x, this.y.y, this.y.z, 0), float4(this.z.x, this.z.y, this.z.z, 0), float4(this.w.x, this.w.y, this.w.z, 1));
@@ -1015,6 +1047,7 @@ export const float4 = Object.assign(
 		return new _float4(x, y, z, w);
 	}, {
 	// statics
+	load(i: Iterable<number>)	{ const [x, y, z, w] = i; return float4(x, y, z, w); },
 	broadcast(x: number)	{ return float4(x, x, x, x); },
 	zero()					{ return this.broadcast(0); },
 	scale(s: vec<number, E4>|number) {

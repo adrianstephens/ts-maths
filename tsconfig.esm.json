@@ -1,5 +1,6 @@
 {
 	"compilerOptions": {
+		"composite": true,
 		"target": "esnext",
 		"module": "es2020",
 		"moduleResolution": "bundler",

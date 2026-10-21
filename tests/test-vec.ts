@@ -306,6 +306,14 @@ test('affine inverses', () => {
 	expect(a3.to4x4().mul(float4(1, -2, 3, 1)).xyz).toEqual(a3.mulPos(float3(1, -2, 3)));
 	expect(a3.mulDir(float3(1, -2, 3))).toEqual(float3x3(a3.x, a3.y, a3.z).mul(float3(1, -2, 3)));
 	expect(a2.mulDir(float2(3, 1))).toEqual(float2x2(a2.x, a2.y).mul(float2(3, 1)));
+
+	// an orthonormal rotation inverts by transposing, which is what inverseOrthonormal does: the same answer as the
+	// general inverse, but exact
+	const rot = float3.rotateZ(0.7);
+	const rig = float3x4(rot.x, rot.y, rot.z, float3(5, 6, 7));
+	assert(approx_equal(rig.inverseOrthonormal().mulPos(rig.mulPos(float3(1, -2, 3))), float3(1, -2, 3)), '3x4 orthonormal inverse round trip');
+	assert(approx_equal(rig.inverseOrthonormal().mulPos(float3(1, -2, 3)), rig.inverse().mulPos(float3(1, -2, 3))), 'and it agrees with the general inverse');
+	assert(rig.inverseOrthonormal().det() === 1, 'and a rotation\'s inverse keeps volumes');
 });
 
 test('3x3 closed forms', () => {

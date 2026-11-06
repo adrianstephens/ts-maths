@@ -63,6 +63,7 @@ export interface PolynomialN<C> {
 	//evaluate(this: PolynomialN<bigint>, t: rationalB): rationalB;
 	evaluate<T extends coeffOps<T>>(this: PolynomialN<T>, t: T): T;
 	evaluate<U extends evaluatable<C, U>>(t: U): U;
+	evaluate(t: number): C;		// for vector coefficients in a scalar variable
 
 	sign():							number;
 	abs():							PolynomialN<C>;
@@ -580,6 +581,15 @@ function sparseEvaluateTU<T, U extends evaluatable<T, U>>(c: T[], x: U, monic: b
 		result = result ? result.add(xpow) : xpow;
 	}
 	return result ?? (hasop0('sub', x) ? x.sub(x) : undefined!);
+}
+// coefficients that only need scaling by a real x, e.g. vectors
+function sparseEvaluateTS<T extends hasop<'add'|'scale', T>>(c: T[], x: number): T {
+	let result: T|undefined;
+	for (const i in c) {
+		const term = c[i].scale(x ** +i);
+		result = result ? result.add(term) : term;
+	}
+	return result!;
 }
 
 // multiply
@@ -1428,8 +1438,8 @@ class polynomialT<T extends coeffOps<T>> implements Polynomial<T> {
 	}
 
 	evaluate(t: any) {
-		return this.isCoeff(t)
-			? sparseEvaluateT(this.c, t, false)
+		return typeof t === 'number' ? sparseEvaluateTS(this.c, t)
+			: this.isCoeff(t) ? sparseEvaluateT(this.c, t, false)
 			: sparseEvaluateTU(this.c, t, false);
 	}
 
@@ -1486,7 +1496,7 @@ class polynomialT<T extends coeffOps<T>> implements Polynomial<T> {
 			return this.c.length ? String(this.c[0]) : '0';
 		const c = this.c.slice(0, -1);
 		const s = coefficientString(this.leadCoeff(), c.length, x, debug);
-		if (arrayOf(c, hasop('neg')))
+		if (arrayOf(c, hasop('sign')))
 			return s + scalarPolynomialString(c as any, x, debug);
 		const s2 = polynomialString(c, x, debug);
 		return s2 ? s + ' + ' + s2 : s;
@@ -1554,7 +1564,7 @@ class polynomialNT<T extends coeffOps<T>> implements PolynomialN<T> {
 		if (this.degree() === 0)
 			return '1';
 		const s = coefficientString(1, this.degree(), x, debug);
-		if (arrayOf(this.c, hasop('neg')))
+		if (arrayOf(this.c, hasop('sign')))
 			return s + scalarPolynomialString(this.c as any, x, debug);
 		const s2 = polynomialString(this.c, x, debug);
 		return s2 ? s + ' + ' + s2 : s;

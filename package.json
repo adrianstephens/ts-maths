@@ -94,10 +94,11 @@
 	},
 	"files": [
 		"dist/**/*.{js,d.ts}",
-		"esm/**/*.{js,d.ts}"
+		"esm/**/*.{js,d.ts}",
+		"esm/package.json"
 	],
 	"scripts": {
-		"build": "tsc -p ./tsconfig.json & tsc -p ./tsconfig.esm.json",
+		"build": "tsc -p ./tsconfig.json & tsc -p ./tsconfig.esm.json; node -e \"require('fs').writeFileSync('esm/package.json', '{\\\"type\\\": \\\"module\\\"}\\n')\"",
 		"watch": "tsc -watch -p ./",
 		"lint": "eslint \"src/**/*.ts\"",
 		"test": "node -r ts-node/register tests/run-tests.ts"

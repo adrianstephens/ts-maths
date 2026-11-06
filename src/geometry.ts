@@ -1,5 +1,6 @@
+import type {groupOps, arithmeticOps} from './core.js'
 import {vops, float2, normalise, approx_equal, mid, lerp} from './vector.js';
-import {Polynomial, refine_roots, legendreTable} from './polynomial.js';
+import {type polyType, type coeffOps, Polynomial, refine_roots, legendreTable} from './polynomial.js';
 
 function NewtonRaphson(F: (t: number) => number, F_prime: (t: number) => number, t: number, maxIter = 20, tol = 1e-6) {
 	for (let i = 0; i < maxIter; i++) {
@@ -59,10 +60,14 @@ export function colinear<C extends vops<C>>(p1: C, p2: C, epsilon = 1e-9) {
 //	shape
 //-----------------------------------------------------------------------------
 
-export interface shape<T extends vops<T>> {
+type normed<T> = T & {len(): number};
+
+export interface curve<T extends groupOps<T>> {
 	evaluate(t: number): T;
 	tangent(t: number): T;
 	evaluateWithDir(t: number) : {pos: T, dir: T};
+}
+export interface shape<T extends normed<groupOps<T>>> extends curve<T> {
 	lengthTo(t: number): number;
 }
 
@@ -89,7 +94,7 @@ type shapeSlice<S> = S & {
 	slice(t0: number, t1:number): shapeSlice<S>;
 }
 
-export function shapeSlice<T extends vops<T>, S extends shape<T>>(base: S, t0: number, t1: number): shapeSlice<S> {
+export function shapeSlice<T extends normed<groupOps<T>>, S extends shape<T>>(base: S, t0: number, t1: number): shapeSlice<S> {
 	const scale	= t1 - t0;
 	const shape	= Object.create(base);
 
@@ -315,8 +320,22 @@ export function ellipseStationary(radii: float2, p: float2): float2[] {
 //	beziers
 //-----------------------------------------------------------------------------
 
-export class bezier2<T extends vops<T>> implements shape<T> {
+// spline()'s polynomial form needs ring coefficients, so a curve of curves gets never. A conditional return type rather than a
+// `this` parameter, which would stop spline() being called on a bezier2 | bezier3 (the two `this` types get intersected)
+type polynomialOf<T> = T extends coeffOps<T> ? Polynomial<T> : never;
+
+// Beziers only need their control points to form a vector space, and form one themselves, so they nest: bezier3<bezier2<float3>>
+export class bezier2<T extends groupOps<T>> implements curve<T>, groupOps<bezier2<T>> {
 	constructor(public c0: T, public c1: T, public c2: T) {}
+	dup()				{ return new bezier2(this.c0.dup(), this.c1.dup(), this.c2.dup()); }
+	neg()				{ return new bezier2(this.c0.neg(), this.c1.neg(), this.c2.neg()); }
+	scale(b: number)	{ return new bezier2(this.c0.scale(b), this.c1.scale(b), this.c2.scale(b)); }
+	add(b: bezier2<T>)	{ return new bezier2(this.c0.add(b.c0), this.c1.add(b.c1), this.c2.add(b.c2)); }
+	sub(b: bezier2<T>)	{ return new bezier2(this.c0.sub(b.c0), this.c1.sub(b.c1), this.c2.sub(b.c2)); }
+	get control()		{ return [this.c0, this.c1, this.c2]; }
+
+	map<U extends groupOps<U>>(f: (c: T) => U) { return new bezier2(f(this.c0), f(this.c1), f(this.c2)); }
+	
 	evaluate(t: number) {
 		return this.c0.scale((1 - t) * (1 - t)).add(this.c1.scale(2 * t * (1 - t))).add(this.c2.scale(t * t));
 	}
@@ -329,46 +348,45 @@ export class bezier2<T extends vops<T>> implements shape<T> {
 			dir: this.tangent(t)
 		};
 	}
-	lengthTo(t: number) {
+	lengthTo(this: {tangent(t: number): {len(): number}}, t: number) {
 		return GaussLegendre(t, u => this.tangent(u).len(), weights5);
-	/*
-		// Compute intermediate vectors
-
-		const c01 = this.c1.sub(this.c0);
-		const c12 = this.c2.sub(this.c1);
-		const A = c01.dot(c01);
-		const B = c12.dot(c01);
-		const C = Math.sqrt(A);
-
-		return Math.abs(B) < 1e-10
-			? t => t * this.c2.sub(this.c0).len()	// Simplified case: P1 is equidistant to P0 and P2 (B = 0)
-			: t => {								// General case (closed-form solution)
-				const sqrtTerm = Math.sqrt(B * B * t * t + 2 * A * B * t + A * A);
-				return (A + B * t) * sqrtTerm / B + (A * C / B) * Math.log((B * (A + B * t + sqrtTerm)) / (A * C));
-			};
-			*/
 	}
-	split(t = 0.5) {
+	split() {
+		const	p0	= mid(this.c0,	this.c1	),
+				p1	= mid(this.c1,	this.c2	),
+				cs	= mid(p0,		p1		);
+		return new bezierSpline2<T>([this.c0, p0, cs, p1, this.c2]);
+	}
+	splitAt(t = 0.5) {
 		const	p0	= lerp(this.c0,	this.c1,	t),
 				p1	= lerp(this.c1,	this.c2,	t),
 				cs	= lerp(p0,		p1,			t);
 		return new bezierSpline2<T>([this.c0, p0, cs, p1, this.c2]);
 	}
 	slice(t0: number, t1: number) {
-		const b = t0 ? this.split(t0).get(1) : this;
-		return t1 === 1 ? b : b.split((t1 - t0) / (1 - t0)).get(0);
+		const b = t0 ? this.splitAt(t0).get(1) : this;
+		return t1 === 1 ? b : b.splitAt((t1 - t0) / (1 - t0)).get(0);
 	}
-	spline()	{
-		return Polynomial([
+	spline(): polynomialOf<T>	{
+		return Polynomial<any>([
 			this.c0,	//t
 			this.c1.sub(this.c0).scale(2),	//t
 			this.c0.add(this.c2).sub(this.c1.scale(2)),	//t^2
-		]);
+		]) as polynomialOf<T>;
 	}
 }
 
-export class bezier3<T extends vops<T>> implements shape<T> {
+export class bezier3<T extends groupOps<T>> implements curve<T>, groupOps<bezier3<T>> {
 	constructor(public c0: T, public c1: T, public c2: T, public c3: T) {}
+	dup()				{ return new bezier3(this.c0.dup(), this.c1.dup(), this.c2.dup(), this.c3.dup()); }
+	neg()				{ return new bezier3(this.c0.neg(), this.c1.neg(), this.c2.neg(), this.c3.neg()); }
+	scale(b: number)	{ return new bezier3(this.c0.scale(b), this.c1.scale(b), this.c2.scale(b), this.c3.scale(b)); }
+	add(b: bezier3<T>)	{ return new bezier3(this.c0.add(b.c0), this.c1.add(b.c1), this.c2.add(b.c2), this.c3.add(b.c3)); }
+	sub(b: bezier3<T>)	{ return new bezier3(this.c0.sub(b.c0), this.c1.sub(b.c1), this.c2.sub(b.c2), this.c3.sub(b.c3)); }
+	get control()		{ return [this.c0, this.c1, this.c2, this.c3]; }
+
+	map<U extends groupOps<U>>(f: (c: T) => U) { return new bezier3(f(this.c0), f(this.c1), f(this.c2), f(this.c3)); }
+
 	evaluate(t: number) {
 		const u  = 1 - t;
 		const u2 = u * u;
@@ -388,10 +406,19 @@ export class bezier3<T extends vops<T>> implements shape<T> {
 		};
 	}
 
-	lengthTo(t: number): number {
+	lengthTo(this: {tangent(t: number): {len(): number}}, t: number): number {
 		return GaussLegendre(t, u => this.tangent(u).len(), weights5);
 	}
-	split(t = 0.5) {
+	split() {
+		const	h	= mid(this.c1,	this.c2	),
+				cl1 = mid(this.c0,	this.c1	),
+				cr2 = mid(this.c2,	this.c3	),
+				cl2 = mid(cl1,		h		),
+				cr1 = mid(h,		cr2		),
+				cs	= mid(cl2,		cr1		);
+		return new bezierSpline3([this.c0, cl1, cl2, cs, cr1, cr2, this.c3]);
+	}
+	splitAt(t = 0.5) {
 		const	h	= lerp(this.c1,	this.c2,	t),
 				cl1 = lerp(this.c0,	this.c1,	t),
 				cr2 = lerp(this.c2,	this.c3,	t),
@@ -401,25 +428,67 @@ export class bezier3<T extends vops<T>> implements shape<T> {
 		return new bezierSpline3([this.c0, cl1, cl2, cs, cr1, cr2, this.c3]);
 	}
 	slice(t0: number, t1: number) {
-		const b = t0 ? this.split(t0).get(1) : this;
-		return t1 === 1 ? b : b.split((t1 - t0) / (1 - t0)).get(0);
+		const b = t0 ? this.splitAt(t0).get(1) : this;
+		return t1 === 1 ? b : b.splitAt((t1 - t0) / (1 - t0)).get(0);
 	}
 
-	spline()	{
-		return Polynomial([
+	spline(): polynomialOf<T>	{
+		return Polynomial<any>([
 			this.c0,	//t
 			this.c1.sub(this.c0).scale(3),	//t
 			this.c0.add(this.c2).scale(3).sub(this.c1.scale(6)),	//t^2
 			this.c3.sub(this.c0).add(this.c1.sub(this.c2).scale(3))	//t^3
-		]);
+		]) as polynomialOf<T>;
 	}
 }
+
+//-----------------------------------------------------------------------------
+//	bezier patch
+//-----------------------------------------------------------------------------
+/*
+// The cubic Bernstein weights at t, and their derivatives
+export const bernstein3 = (t: number) =>
+	[(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3];
+export const bernstein3Tangent = (t: number) =>
+	[-3 * (1 - t) ** 2, 3 * (1 - t) * (1 - 3 * t), 3 * t * (2 - 3 * t), 3 * t * t];
+
+// A bicubic tensor-product patch: 16 control points, four rows of four (the first row at v = 0), each row a cubic in u
+export class bezierPatch3<T extends vops<T>> {
+	constructor(public control: T[]) {}
+	// the control points weighted by bu across and bv down
+	weighted(bu: number[], bv: number[]) {
+		return this.control.reduce((a, c, k) => a.add(c.scale(bu[k & 3] * bv[k >> 2])), this.control[0].scale(0));
+	}
+	evaluate(u: number, v: number) {
+		return this.weighted(bernstein3(u), bernstein3(v));
+	}
+	tangentU(u: number, v: number) {
+		return this.weighted(bernstein3Tangent(u), bernstein3(v));
+	}
+	tangentV(u: number, v: number) {
+		return this.weighted(bernstein3(u), bernstein3Tangent(v));
+	}
+	row(j: number) {
+		return new bezier3(this.control[j * 4], this.control[j * 4 + 1], this.control[j * 4 + 2], this.control[j * 4 + 3]);
+	}
+	column(i: number) {
+		return new bezier3(this.control[i], this.control[i + 4], this.control[i + 8], this.control[i + 12]);
+	}
+	// the curve across it at v, or down it at u
+	isoU(v: number) {
+		return new bezier3(...[0, 1, 2, 3].map(i => this.column(i).evaluate(v)) as [T, T, T, T]);
+	}
+	isoV(u: number) {
+		return new bezier3(...[0, 1, 2, 3].map(j => this.row(j).evaluate(u)) as [T, T, T, T]);
+	}
+}
+*/
 
 //-----------------------------------------------------------------------------
 //	splines (sequence of connected lines or beziers)
 //-----------------------------------------------------------------------------
 
-abstract class spline<T extends vops<T>, S extends shape<T>> implements shape<T> {
+abstract class spline<T extends groupOps<T>, S extends curve<T>> implements curve<T> {
 	constructor(public control: T[]) {}
 
 	abstract get length(): number;
@@ -451,7 +520,7 @@ abstract class spline<T extends vops<T>, S extends shape<T>> implements shape<T>
 		const t1 = t * this.length;
 		return this.get(Math.floor(t1)).evaluateWithDir(t1 % 1);
 	}
-	lengthTo(t: number) {
+	lengthTo(this: spline<T, S & {lengthTo(t: number): number}>, t: number) {
 		const t1 = t * this.length;
 		let i = 0, sum = 0;
 		while (i + 1 < t1)
@@ -521,7 +590,7 @@ export class polygon<T extends vops<T>> extends spline<T, line<T>> {
 
 }
 
-export class bezierSpline2<T extends vops<T>> extends spline<T, bezier2<T>> {
+export class bezierSpline2<T extends groupOps<T>> extends spline<T, bezier2<T>> {
 	get length() {
 		return (this.control.length - 1) / 2;
 	}
@@ -541,7 +610,7 @@ export class bezierSpline2<T extends vops<T>> extends spline<T, bezier2<T>> {
 	}
 }
 
-export class bezierSpline3<T extends vops<T>> extends spline<T, bezier3<T>> {
+export class bezierSpline3<T extends groupOps<T>> extends spline<T, bezier3<T>> {
 	get length() {
 		return (this.control.length - 1) / 3;
 	}
@@ -599,7 +668,7 @@ export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : be
 			const	p3		= b3.evaluate(root[0]);
 	
 			if (p3.sub(p2).lensq() > tol2) {
-				const	c	= b3.split(0.5);
+				const	c	= b3.split();
 				simple(c.get(0), half(max));
 				simple(c.get(1), max);
 				return;
@@ -616,7 +685,7 @@ export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : be
 			const	s2	= s.map(c => c.dot(t0));
 			const	root = Math.min(...s2.realRoots().filter(t => t > 0 && t < 0.9));
 			if (root < 1) {
-				const	c	= b3.split(root);
+				const	c	= b3.splitAt(root);
 				simple(c.get(0), half(max));
 				checked(c.get(1), max);
 				return;
@@ -630,7 +699,7 @@ export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : be
 	let		rest		= b;
 	inflections.forEach((t, i) => {
 		const	t0	= inflections[i - 1] ?? 0;
-		const	c	= rest.split((t - t0) / (1 - t0));
+		const	c	= rest.splitAt((t - t0) / (1 - t0));
 		checked(c.get(0), p.length + (max - p.length) / (inflections.length + 1 - i));
 		rest	= c.get(1);
 	});
@@ -663,4 +732,48 @@ export function bezierCrossings(p: float2, bez: bezier2<float2> | bezier3<float2
 			++n;
 	}
 	return n;
+}
+
+// Is control point p, relative to chord start, within tol of the chord segment d (d2 = |d|^2)?
+function nearChord(d: float2, d2: number, p: float2, tol2: number) {
+	if (d2 < tol2)
+		return p.lensq() < tol2;
+	const t = d.dot(p);
+	return t >= 0 && t <= d2 && d.cross(p) ** 2 < tol2 * d2;
+}
+
+export function bezier2Flatten(out: float2[], b: bezier2<float2>, tol: number, maxDepth = 24) {
+	const tol2 = tol * tol;
+	const recurse = (b: bezier2<float2>, depth: number) => {
+		while (depth < maxDepth) {
+			const d = b.c2.sub(b.c0);
+			if (nearChord(d, d.lensq(), b.c1.sub(b.c0), tol2))
+				return;
+			const c = b.split();
+			recurse(c.get(0), depth + 1);
+			b = c.get(1);
+			out.push(b.c0);
+			++depth;
+		}
+	}
+	recurse(b, 0);
+	out.push(b.c2);
+}
+
+export function bezier3Flatten(out: float2[], b: bezier3<float2>, tol: number, maxDepth = 24) {
+	const tol2 = tol * tol;
+	const recurse = (b: bezier3<float2>, depth: number) => {
+		while (depth < maxDepth) {
+			const d = b.c3.sub(b.c0), d2 = d.lensq();
+			if (nearChord(d, d2, b.c1.sub(b.c0), tol2) && nearChord(d, d2, b.c2.sub(b.c0), tol2))
+				return;
+			const c = b.split();
+			recurse(c.get(0), depth + 1);
+			b = c.get(1);
+			out.push(b.c0);
+			++depth;
+		}
+	}
+	recurse(b, 0);
+	out.push(b.c3);
 }

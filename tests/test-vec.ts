@@ -144,6 +144,86 @@ test('extent2 and extent3 basic operations', () => {
 });
 
 
+test('extent2 construction, kind-preserving combination and transforms', () => {
+	const e = float2.extent.fromSize(float2(2, 3), float2(4, 5));
+	expect(e.min).toEqual(float2(2, 3));
+	expect(e.max).toEqual(float2(6, 8));
+	expect(e.size()).toEqual(float2(4, 5));
+	const cs = e.corners();
+	expect(cs[0]).toEqual(float2(2, 3));
+	expect(cs[1]).toEqual(float2(6, 3));
+	expect(cs[2]).toEqual(float2(6, 8));
+	expect(cs[3]).toEqual(float2(2, 8));
+
+	// what is made of extents is an extent of the same kind, which has its own methods
+	const i = e.intersect(float2.extent.fromSize(float2(0, 0), float2(4, 4)));
+	assert(i instanceof float2.extent, 'intersect should give an extent2');
+	expect(i.min).toEqual(float2(2, 3));
+	expect(i.max).toEqual(float2(4, 4));
+	assert(e.union(new float2.extent(float2(0, 0), float2(1, 1))) instanceof float2.extent, 'union should give an extent2');
+	assert(e.translate(float2(1, 1)) instanceof float2.extent, 'translate should give an extent2');
+
+	expect(e.translate(float2(-2, -3)).max).toEqual(float2(4, 5));
+	expect(e.scale(2).max).toEqual(float2(12, 16));
+	expect(e.mul(float2(1, 2)).min).toEqual(float2(2, 6));
+	// scaled backwards it is still from the lower corner to the upper
+	const flipped = e.scale(-1);
+	expect(flipped.min).toEqual(float2(-6, -8));
+	expect(flipped.max).toEqual(float2(-2, -3));
+
+	// the intersection of two which are apart is empty (and still an extent2)
+	const apart = e.intersect(float2.extent.fromSize(float2(20, 20), float2(1, 1)));
+	assert(apart instanceof float2.extent && apart.empty(), 'the intersection of two apart should be empty');
+	assert(!i.empty(), 'the intersection of two which overlap should not be');
+
+	const r = new float2.extent(float2(0.2, 1.7), float2(3.1, 4)).roundOut();
+	expect(r.min).toEqual(float2(0, 1));
+	expect(r.max).toEqual(float2(4, 4));
+
+	const e3 = float3.extent.fromSize(float3(1, 1, 1), float3(1, 2, 3));
+	expect(e3.max).toEqual(float3(2, 3, 4));
+	const f = float3.extent.from([float3(1, 2, 3), float3(-1, 5, 0)]);
+	expect(f.min).toEqual(float3(-1, 2, 0));
+	expect(f.max).toEqual(float3(1, 5, 3));
+	assert(!(f instanceof float2.extent), 'a 3D extent from points should not be 2D');
+});
+
+test('float3x3 as a 2D homography', () => {
+	const t = float3x3.translate(float2(3, -2));
+	expect(t.project(float2(1, 1))).toEqual(float2(4, -1));
+	const s = float3x3.from2D(float2.scale(float2(2, 3)));
+	expect(s.project(float2(1, 1))).toEqual(float2(2, 3));
+	const a = float3x3.from2D(float2x3(float2(1, 0), float2(0, 1), float2(5, 6)));
+	expect(a.project(float2(0, 0))).toEqual(float2(5, 6));
+
+	// behind the horizon (third coordinate not above 0) it goes nowhere
+	const h = float3x3(float3(1, 0, 0), float3(0, 1, 0), float3(0, 0, -1));
+	assert(h.project(float2(1, 1)) === undefined, 'behind the horizon it goes nowhere');
+	const bounds = float3x3.translate(float2(1, 1)).transformExtent(float2.extent.fromSize(float2(0, 0), float2(2, 4)));
+	expect(bounds!.min).toEqual(float2(1, 1));
+	expect(bounds!.max).toEqual(float2(3, 5));
+	assert(h.transformExtent(float2.extent.fromSize(float2(0, 0), float2(2, 4))) === undefined, 'an extent with a corner behind the horizon goes nowhere');
+
+	// a rectangle carried to a quadrilateral: its corners go to the quad's
+	const rect = float2.extent.fromSize(float2(10, 20), float2(100, 50));
+	const quad = [float2(0, 0), float2(120, 10), float2(100, 90), float2(-10, 70)];
+	const m = float3x3.fromQuad(rect, quad);
+	rect.corners().forEach((c, k) => {
+		const p = m.project(c)!;
+		assert(Math.abs(p.x - quad[k].x) < 1e-6 && Math.abs(p.y - quad[k].y) < 1e-6, `corner ${k} should go to the quad`);
+	});
+	// a parallelogram is the affine case
+	const para = float3x3.fromQuad(rect, [float2(0, 0), float2(10, 0), float2(12, 5), float2(2, 5)]);
+	assert(Math.abs(para.z.z - 1) < 1e-12, 'a parallelogram keeps the divisor at 1');
+	assert(Math.abs(para.x.z) < 1e-12 && Math.abs(para.y.z) < 1e-12, 'a parallelogram needs no divisor');
+
+	// as a matrix of (x, y, z, 1), with the divisor in w
+	const m4 = float4x4.from2D(t);
+	expect(m4.mul(float4(1, 1, 0, 1))).toEqual(float4(4, -1, 0, 1));
+	const hh = float4x4.from2D(float3x3(float3(1, 0, 0), float3(0, 1, 0), float3(0, 0, 2)));
+	expect(hh.mul(float4(1, 1, 0, 1))).toEqual(float4(1, 1, 0, 2));
+});
+
 test('project, reflect, lerp and normalise behaviours', () => {
 	const a = float3(1,2,3);
 	const b = float3(0,1,0);

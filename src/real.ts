@@ -48,7 +48,7 @@ class _extent {
 		public min	= Infinity,
 		public max	= -Infinity
 	) {}
-	extent() {
+	size() {
 		return this.max - this.min;
 	}
 	centre() {

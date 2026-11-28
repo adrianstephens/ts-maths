@@ -1,6 +1,7 @@
 import type {groupOps, arithmeticOps} from './core.js'
 import {vops, float2, normalise, approx_equal, mid, lerp} from './vector.js';
 import {type polyType, type coeffOps, Polynomial, refine_roots, legendreTable} from './polynomial.js';
+export {delaunay, type Triangulation} from './delaunay.js';
 
 function NewtonRaphson(F: (t: number) => number, F_prime: (t: number) => number, t: number, maxIter = 20, tol = 1e-6) {
 	for (let i = 0; i < maxIter; i++) {
@@ -483,6 +484,28 @@ export class bezierPatch3<T extends vops<T>> {
 	}
 }
 */
+type bezier<T extends groupOps<T>> = bezier2<T> | bezier3<T>
+
+export function bezierPatchFind(patch: bezier<bezier<float2>>, p: float2, N = 16): float2 | undefined {
+	let t = float2(0.5, 0.5), best = Infinity;
+	for (let j = 0; j <= N; j++) {
+		for (let i = 0; i <= N; i++) {
+			const d = patch.evaluate(j / N).evaluate(i / N).sub(p).lensq();
+			if (d < best) {
+				best = d;
+				t = float2(i / N, j / N);
+			}
+		}
+	}
+	for (let n = 0; n < 16; n++) {
+		const r = patch.evaluate(t.y).evaluate(t.x).sub(p), a = patch.evaluate(t.y).tangent(t.x), b = patch.tangent(t.y).evaluate(t.x), det = a.x * b.y - a.y * b.x;
+		if (r.lensq() < 1e-12 || !det)
+			break;
+		t = t.sub(float2(r.x * b.y - r.y * b.x, a.x * r.y - a.y * r.x).scale(1 / det));
+	}
+	const e = 1e-6;
+	return t.x >= -e && t.y >= -e && t.x <= 1 + e && t.y <= 1 + e && patch.evaluate(t.y).evaluate(t.x).sub(p).len() < 1e-3 * (1 + p.len()) ? t : undefined;
+}
 
 //-----------------------------------------------------------------------------
 //	splines (sequence of connected lines or beziers)

@@ -592,13 +592,11 @@ export function mulExt<C extends vops<C>, R extends string>(a: matOps<C, R>, v: 
 class extentV<C extends vops<C>> {
 	constructor(public min: C, public max: C) {
 	}
-	// a new extent from corners, for what is made of this one (union, grow...): by default of this kind, through its constructor, which
-	// must then take (min, max). A subclass which does not overrides this, to make a plain extent or whatever it likes.
-	make(min: C, max: C): this {
+	create(min: C, max: C): this {
 		return new (this.constructor as new (min: C, max: C) => this)(min, max);
 	}
-	makeOrdered(a: C, b: C): this {
-		return this.make(a.min(b), a.max(b));
+	ordered(a: C, b: C): this {
+		return this.create(a.min(b), a.max(b));
 	}
 	empty() {
 		return this.min.min(this.max).eq(this.max);
@@ -619,24 +617,24 @@ class extentV<C extends vops<C>> {
 		this.max = this.max.max(b.max);
 	}
 	union(b: extentV<C>): this {
-		return this.make(this.min.min(b.min), this.max.max(b.max));
+		return this.create(this.min.min(b.min), this.max.max(b.max));
 	}
 	intersect(b: extentV<C>): this {
-		return this.make(this.min.max(b.min), this.max.min(b.max));
+		return this.create(this.min.max(b.min), this.max.min(b.max));
 	}
 	// moved by a vector
 	translate(v: C): this {
-		return this.make(this.min.add(v), this.max.add(v));
+		return this.create(this.min.add(v), this.max.add(v));
 	}
 	// scaled about the origin, by a number or (as an extent of a different shape in each direction) a vector
 	scale(k: number): this {
-		return this.makeOrdered(this.min.scale(k), this.max.scale(k));
+		return this.ordered(this.min.scale(k), this.max.scale(k));
 	}
 	mul(v: C): this {
-		return this.makeOrdered(this.min.mul(v), this.max.mul(v));
+		return this.ordered(this.min.mul(v), this.max.mul(v));
 	}
 	grow(p: C) {
-		return this.make(this.min.sub(p), this.max.add(p));
+		return this.create(this.min.sub(p), this.max.add(p));
 	}
 	encompasses(b: extentV<C>) {
 		return this.min.min(b.min).eq(this.min) && this.max.max(b.max).eq(this.max);
@@ -746,7 +744,7 @@ class extent2 extends extentV<float2> {
 	}
 	// (the 2D extents are made directly, which is faster than by the constructor of whatever this is, and a subclass with other
 	// constructor arguments or extra state, as a selection has, gets a plain extent of what is made from it)
-	override make(min: float2, max: float2): this {
+	override create(min: float2, max: float2): this {
 		return new extent2(min, max) as this;
 	}
 	overlaps(b: extentV<float2>) {
@@ -755,8 +753,9 @@ class extent2 extends extentV<float2> {
 	encompasses(b: extent2) {
 		return this.min.x <= b.min.x && this.max.x >= b.max.x && this.min.y <= b.min.y && this.max.y >= b.max.y;
 	}
+	// (the far edges are not in it, so that the pixels of a box, or boxes side by side, have each point in one)
 	contains(b: float2) {
-		return this.min.x <= b.x && this.max.x >= b.x && this.min.y <= b.y && this.max.y >= b.y;
+		return this.min.x <= b.x && b.x < this.max.x && this.min.y <= b.y && b.y < this.max.y;
 	}
 	// the corners, going round: top left, top right, bottom right, bottom left (y down)
 	corners() {
@@ -851,7 +850,15 @@ export const float2x3 = Object.assign(
 		return new _float2x3(x, y, z);
 	}, {
 	// statics
-	identity() { return float2x3(float2(1,0), float2(0,1), float2(0,0)); }
+	identity() { return float2x3(float2(1,0), float2(0,1), float2(0,0)); },
+	toBox(r: float2.extent): float2x3 {
+		const {x: w, y: h} = r.size();
+		return float2x3(float2(w, 0), float2(0, h), r.min);
+	},
+	//fromBox(r: float2.extent): float2x3 {
+	//	const {x: w, y: h} = r.size();
+	//	return float2x3(float2(1 / w, 0), float2(0, 1 / h), float2(-r.min.x / w, -r.min.y / h));
+	//},
 });
 float2x3.prototype = _float2x3.prototype;
 
@@ -905,9 +912,10 @@ export const float3 = Object.assign(
 	}, {
 	// statics
 	load(i: Iterable<number>)	{ const [x, y, z] = i; return float3(x, y, z); },
-	broadcast(x: number)	{ return float3(x, x, x); },
-	zero()					{ return float3.broadcast(0); },
-	translate(w: float3)	{ return float3x4(float3(1, 0, 0), float3(0, 1, 0), float3(0, 0, 1), w); },
+	broadcast(x: number)		{ return float3(x, x, x); },
+	extend(v: float2, z = 0)	{ return float3(v.x, v.y, z); },
+	zero()						{ return float3.broadcast(0); },
+	translate(w: float3)		{ return float3x4(float3(1, 0, 0), float3(0, 1, 0), float3(0, 0, 1), w); },
 	scale(s: vec<number, E3>|number) {
 		if (typeof s === 'number')
 			s = float3.broadcast(s);
@@ -1012,22 +1020,42 @@ export const float3x3 = Object.assign(
 	from2D(m: float2x2|float2x3) {
 		return float3x3(float3(m.x.x, m.x.y, 0), float3(m.y.x, m.y.y, 0), 'z' in m ? float3(m.z.x, m.z.y, 1) : float3(0, 0, 1));
 	},
+	//toBox(r: float2.extent): float3x3 {
+	//	const {x: w, y: h} = r.size();
+	//	return float3x3(float3(1 / w, 0, 0), float3(0, 1 / h, 0), float3(-r.min.x / w, -r.min.y / h, 1));
+	//},
 	// the homography which takes the corners of an extent (top left, top right, bottom right, bottom left) to those of a quadrilateral
-	fromQuad(r: float2.extent, q: float2[]): float3x3 {
-		const {x: w, y: h} = r.size();
-		const [{x: x0, y: y0}, {x: x1, y: y1}, {x: x2, y: y2}, {x: x3, y: y3}] = q;
+	toQuad(q: float2[]): float3x3 {
 		// the unit square to the quadrilateral (Heckbert)
-		const sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
-		let square: float3x3;
-		if (Math.abs(sx) < 1e-9 && Math.abs(sy) < 1e-9) {
-			square = float3x3(float3(x1 - x0, y1 - y0, 0), float3(x3 - x0, y3 - y0, 0), float3(x0, y0, 1));
+		const s = q[0].sub(q[1]).add(q[2]).sub(q[3]);
+		if (Math.abs(s.x) < 1e-9 && Math.abs(s.y) < 1e-9) {
+			return this.from2D(float2x3(q[1].sub(q[0]), q[3].sub(q[0]), q[0]));
 		} else {
-			const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2;
-			const den = dx1 * dy2 - dx2 * dy1;
-			const g = (sx * dy2 - dx2 * sy) / den, k = (dx1 * sy - sx * dy1) / den;
-			square = float3x3(float3(x1 - x0 + g * x1, y1 - y0 + g * y1, g), float3(x3 - x0 + k * x3, y3 - y0 + k * y3, k), float3(x0, y0, 1));
+			//const [{x: x0, y: y0}, {x: x1, y: y1}, {x: x2, y: y2}, {x: x3, y: y3}] = q;
+			const d1 = q[1].sub(q[2]), d2 = q[3].sub(q[2]);
+			const den = d1.cross(d2);
+			const g = s.cross(d2) / den, k = d1.cross(s) / den;
+			return float3x3(float3.extend(q[1].scale(1 + g).sub(q[0]), g), float3.extend(q[3].scale(1 + k).sub(q[0]), k), float3.extend(q[0], 1));
 		}
-		return square.matmul(float3x3(float3(1 / w, 0, 0), float3(0, 1 / h, 0), float3(-r.min.x / w, -r.min.y / h, 1)));
+	},
+	boxToQuad(r: float2.extent, q: float2[]): float3x3 {
+		// the unit square to the quadrilateral (Heckbert)
+		/*
+		const s = q[0].sub(q[1]).add(q[2]).sub(q[3]);
+		let square: float3x3;
+		if (Math.abs(s.x) < 1e-9 && Math.abs(s.y) < 1e-9) {
+			square = this.from2D(float2x3(q[1].sub(q[0]), q[3].sub(q[0]), q[0]));
+			//square = float3x3(float3(x1 - x0, y1 - y0, 0), float3(x3 - x0, y3 - y0, 0), float3(x0, y0, 1));
+		} else {
+			//const [{x: x0, y: y0}, {x: x1, y: y1}, {x: x2, y: y2}, {x: x3, y: y3}] = q;
+			const d1 = q[1].sub(q[2]), d2 = q[3].sub(q[2]);
+			const den = d1.cross(d2);
+			const g = s.cross(d2) / den, k = d1.cross(s) / den;
+			square = float3x3(float3.extend(q[1].scale(1 + g).sub(q[0]), g), float3.extend(q[3].scale(1 + k).sub(q[0]), k), float3.extend(q[0], 1));
+			//square = float3x3(float3(x1 - x0 + g * x1, y1 - y0 + g * y1, g), float3(x3 - x0 + k * x3, y3 - y0 + k * y3, k), float3(x0, y0, 1));
+		}
+			*/
+		return this.toQuad(q).matmul(this.from2D(float2x3.toBox(r)).inverse());
 	},
 	basis(dir: float3): float3x3 {
 		const z = normalise(dir);

@@ -35,6 +35,17 @@ test('sparse', () => {
 	testGap(10);
 });
 
+test('Gauss-Legendre tables integrate polynomials to degree 2n-1 exactly', () => {
+	for (const n of [2, 3, 5, 8]) {
+		const table = legendreTable(n);
+		assert(table.length === n, `${n} nodes`);
+		for (let k = 0; k < 2 * n; k++) {
+			const sum = table.reduce((s, [x, w]) => s + w * x ** k, 0);
+			assert(Math.abs(sum - (k & 1 ? 0 : 2 / (k + 1))) < 1e-12, `n = ${n}: x^${k} gives ${sum}`);
+		}
+	}
+});
+
 test('roots', () => {
 	let poly = Polynomial<number>([1]);
 	for (let j = 1;  j < 20; ++j) {

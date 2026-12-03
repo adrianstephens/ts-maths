@@ -2721,10 +2721,8 @@ export function legendrePolynomial(n: number): Polynomial<number> {
 		return P0;
 
 	let P1 = Polynomial<number>([0, 1]);
-	for (let k = 2; k <= n; ++k) {
-		P0 = P1;
-		P1 = Polynomial<number>([0, 1]).mul(P1).scale(2 * k - 1).sub(P0.scale(k - 1)).scale(1 / k);
-	}
+	for (let k = 2; k <= n; ++k)
+		[P0, P1] = [P1, Polynomial<number>([0, 1]).mul(P1).scale(2 * k - 1).sub(P0.scale(k - 1)).scale(1 / k)];
 
 	return P1;
 }

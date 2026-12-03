@@ -176,12 +176,13 @@ export class line<T extends vops<T>> implements curve<T>, measured {
 		return {pos: this.evaluate(t), dir: this.p1.sub(this.p0)};
 	}
 	lengthTo(t: number)	{ return t * this.len(); }
-	closestPoint(p: T) {
+	closestParam(p: T) {
 		const   d = this.dir();
-		// a segment with no length has no direction to project onto -- the point itself is the answer -- and the
-		// `|| 1` is what keeps 0/0 from turning every distance from such a segment into NaN
-		const   u = Math.max(Math.min(p.sub(this.p0).dot(d) / (d.lensq() || 1), 1), 0);
-		return this.p0.add(d.scale(u));
+		// a segment with no length has no direction to project onto, and `|| 1` keeps that 0/0 from making every distance NaN
+		return Math.max(Math.min(p.sub(this.p0).dot(d) / (d.lensq() || 1), 1), 0);
+	}
+	closestPoint(p: T) {
+		return this.p0.add(this.dir().scale(this.closestParam(p)));
 	}
 	side(p: T) {
 		return this.dir().cross(p.sub(this.p0));
@@ -205,6 +206,10 @@ export class line2 extends line<float2> {
 	}
 	crossings(p: float2): boolean {
 		return crossesRay(p, this.p0, this.p1);
+	}
+	/** The signed crossing of a ray from p towards +x: 1 going up, -1 going down */
+	winding(p: float2) {
+		return this.crossings(p) ? (this.p1.y > this.p0.y ? 1 : -1) : 0;
 	}
 	support(dir: float2): number {
 		const d = this.dir();

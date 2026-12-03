@@ -68,9 +68,11 @@ export interface curve<T extends groupOps<T>> {
 	tangent(t: number): T;
 	evaluateWithDir(t: number) : {pos: T, dir: T};
 }
-export interface shape<T extends normed<groupOps<T>>> extends curve<T> {
+export interface measured {
 	lengthTo(t: number): number;
 }
+// a generic class can't implement this alias (TS2422): it implements curve<T>, measured instead
+export type shape<T extends groupOps<T>> = curve<T> & (T extends normed<T> ? measured : unknown);
 
 /*
 export class offsetShape0<T extends ops<T>, S extends shape<T>> implements shape<T> {
@@ -95,7 +97,7 @@ type shapeSlice<S> = S & {
 	slice(t0: number, t1:number): shapeSlice<S>;
 }
 
-export function shapeSlice<T extends normed<groupOps<T>>, S extends shape<T>>(base: S, t0: number, t1: number): shapeSlice<S> {
+export function shapeSlice<T extends groupOps<T>, S extends curve<T> & Partial<measured>>(base: S, t0: number, t1: number): shapeSlice<S> {
 	const scale	= t1 - t0;
 	const shape	= Object.create(base);
 
@@ -111,7 +113,9 @@ export function shapeSlice<T extends normed<groupOps<T>>, S extends shape<T>>(ba
 			dir: result.dir.scale(scale)
 		};
 	};
-	shape.lengthTo	= (t: number) => base.lengthTo(getT(t));
+	const {lengthTo} = base;
+	if (lengthTo)
+		shape.lengthTo	= (t: number) => lengthTo.call(base, getT(t));
 	shape.slice		= (t0: number, t1: number) => { return shapeSlice(base, getT(t0), getT(t1)); };
 
 	return shape;
@@ -161,7 +165,7 @@ export function crossesRay(p: float2, a: float2, b: float2): boolean {
 	return c0 === (p.y < b.y) && c0 === (e.x * w.y > e.y * w.x);
 }
 
-export class line<T extends vops<T>> implements shape<T> {
+export class line<T extends vops<T>> implements curve<T>, measured {
 	constructor(public p0: T, public p1: T) {}
 
 	dir() 				{ return this.p1.sub(this.p0); }

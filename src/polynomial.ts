@@ -1953,11 +1953,12 @@ function normPolyRealRootsN(k: number[], epsilon: number): number[] {
 				return [-k[0]];
 
 			case 2: {
+				// the root farther from 0 first, then the nearer from their product: their difference would cancel
 				const e = k[1] * 0.5;
 				const d = e * e - k[0];
 				if (d > 0) {
-					const r = Math.sqrt(d);
-					return [-r - e, r - e];
+					const q = -e - real.copySign(Math.sqrt(d), e), r = k[0] / q;
+					return q < r ? [q, r] : [r, q];
 				} else if (d == 0) {
 					return [-e];
 				} else {

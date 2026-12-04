@@ -46,6 +46,14 @@ test('Gauss-Legendre tables integrate polynomials to degree 2n-1 exactly', () =>
 	}
 });
 
+test('a quadratic whose roots differ hugely in size has both to full precision', () => {
+	// t² + 1e8 t + 1: the small root is -1 / 1e8 to within 1e-16 relatively; their difference loses it to cancellation
+	for (const [k, want] of [[[1, 1e8, 1], [-1e8, -1e-8]], [[1, -1e8, 1], [1e-8, 1e8]], [[-2, 1, 1], [-2, 1]]] as [number[], number[]][]) {
+		const got = Polynomial(k).realRoots();
+		assert(got.length === 2 && got.every((r, i) => Math.abs(r - want[i]) <= 1e-15 * Math.abs(want[i])), `${k}: ${got}, want ${want}`);
+	}
+});
+
 test('roots', () => {
 	let poly = Polynomial<number>([1]);
 	for (let j = 1;  j < 20; ++j) {

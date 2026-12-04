@@ -1086,6 +1086,7 @@ export type float3x4 = mat<float3, E4> & {
 	mulAffine(this: float3x4, b: float3x4|float3x3): float3x4;
 	inverseOrthonormal(): float3x4;
 	to4x4(): float4x4;
+	transformExtent(e: float3.extent): float3.extent;
 }
 class _float3x4 extends matClass<float3, E4>() {
 	constructor(x: float3, y: float3, z: float3, w: float3)	{ super(); this.x = x; this.y = y; this.z = z; this.w = w; }
@@ -1109,6 +1110,12 @@ class _float3x4 extends matClass<float3, E4>() {
 	}
 	to4x4() {
 		return float4x4(float4(this.x.x, this.x.y, this.x.z, 0), float4(this.y.x, this.y.y, this.y.z, 0), float4(this.z.x, this.z.y, this.z.z, 0), float4(this.w.x, this.w.y, this.w.z, 1));
+	}
+	// the box round the image of a box: its centre's image, each half-width spread by the absolute entries of the map
+	transformExtent(e: float3.extent): float3.extent {
+		const c = this.mulPos(e.centre()), h = e.size().scale(0.5);
+		const half = this.x.abs().scale(h.x).add(this.y.abs().scale(h.y)).add(this.z.abs().scale(h.z));
+		return new float3.extent(c.sub(half), c.add(half));
 	}
 }
 export const float3x4 = Object.assign(

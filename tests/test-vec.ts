@@ -435,3 +435,14 @@ test('matmul keeps fixed-size class when columns match', () => {
 	e.add(float3(1, 2, 3));
 	expect(e.max).toEqual(float3(1, 2, 3));
 });
+
+test('float3x4.transformExtent is the box round a box\'s eight transformed corners', () => {
+	const m = float3x4(float3(2, -1, 0.5), float3(0.3, 1, -2), float3(-1, 0.2, 1.5), float3(4, -3, 1));
+	const e = new float3.extent(float3(-1, 0, 2), float3(3, 0.5, 4));
+	const corners = Array.from({length: 8}, (_, k) => m.mulPos(float3(k & 1 ? e.max.x : e.min.x, k & 2 ? e.max.y : e.min.y, k & 4 ? e.max.z : e.min.z)));
+	const want = new float3.extent();
+	for (const c of corners)
+		want.add(c);
+	const got = m.transformExtent(e);
+	assert(got.min.sub(want.min).len() < 1e-12 && got.max.sub(want.max).len() < 1e-12, `${got.min} ${got.max} want ${want.min} ${want.max}`);
+});

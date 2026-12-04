@@ -455,65 +455,46 @@ export class bezier3<T extends groupOps<T>> implements curve<T>, groupOps<bezier
 //-----------------------------------------------------------------------------
 //	bezier patch
 //-----------------------------------------------------------------------------
-/*
-// The cubic Bernstein weights at t, and their derivatives
-export const bernstein3 = (t: number) =>
-	[(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3];
-export const bernstein3Tangent = (t: number) =>
-	[-3 * (1 - t) ** 2, 3 * (1 - t) * (1 - 3 * t), 3 * t * (2 - 3 * t), 3 * t * t];
+export type bezier<T extends groupOps<T>> = bezier2<T> | bezier3<T>;
 
-// A bicubic tensor-product patch: 16 control points, four rows of four (the first row at v = 0), each row a cubic in u
-export class bezierPatch3<T extends vops<T>> {
-	constructor(public control: T[]) {}
-	// the control points weighted by bu across and bv down
-	weighted(bu: number[], bv: number[]) {
-		return this.control.reduce((a, c, k) => a.add(c.scale(bu[k & 3] * bv[k >> 2])), this.control[0].scale(0));
-	}
-	evaluate(u: number, v: number) {
-		return this.weighted(bernstein3(u), bernstein3(v));
-	}
-	tangentU(u: number, v: number) {
-		return this.weighted(bernstein3Tangent(u), bernstein3(v));
-	}
-	tangentV(u: number, v: number) {
-		return this.weighted(bernstein3(u), bernstein3Tangent(v));
-	}
-	row(j: number) {
-		return new bezier3(this.control[j * 4], this.control[j * 4 + 1], this.control[j * 4 + 2], this.control[j * 4 + 3]);
-	}
-	column(i: number) {
-		return new bezier3(this.control[i], this.control[i + 4], this.control[i + 8], this.control[i + 12]);
-	}
-	// the curve across it at v, or down it at u
-	isoU(v: number) {
-		return new bezier3(...[0, 1, 2, 3].map(i => this.column(i).evaluate(v)) as [T, T, T, T]);
-	}
-	isoV(u: number) {
-		return new bezier3(...[0, 1, 2, 3].map(j => this.row(j).evaluate(u)) as [T, T, T, T]);
+const mapBezier		= <T extends groupOps<T>, U extends groupOps<U>>(b: bezier<T>, f: (c: T) => U): bezier<U> => b instanceof bezier2 ? b.map(f) : b.map(f);
+const sliceBezier	= <T extends groupOps<T>>(b: bezier<T>, t0: number, t1: number): bezier<T> => b instanceof bezier2 ? b.slice(t0, t1) : b.slice(t0, t1);
+
+/** A tensor-product patch over the unit square: a bezier in v whose control points are beziers in u */
+export class bezierPatch<T extends vops<T>> {
+	constructor(public rows: bezier<bezier<T>>) {}
+	evaluate(uv: float2)	{ return this.rows.evaluate(uv.y).evaluate(uv.x); }
+	du(uv: float2)			{ return this.rows.evaluate(uv.y).tangent(uv.x); }
+	dv(uv: float2)			{ return this.rows.tangent(uv.y).evaluate(uv.x); }
+	get control(): T[]		{ return this.rows.control.flatMap(row => row.control); }
+	// the curve across it at v, and down it at u
+	isoU(v: number)			{ return this.rows.evaluate(v); }
+	isoV(u: number)			{ return mapBezier(this.rows, row => row.evaluate(u)); }
+	map<U extends vops<U>>(f: (c: T) => U) { return new bezierPatch(mapBezier(this.rows, row => mapBezier(row, f))); }
+	/** The part of it over r, as a patch over the unit square; it lies in the hull of its control points */
+	slice(r: float2.extent) { return new bezierPatch(mapBezier(sliceBezier(this.rows, r.min.y, r.max.y), row => sliceBezier(row, r.min.x, r.max.x))); }
+	/** The parameters nearest p: from the nearest of a 9 x 9 grid, by Gauss-Newton on the distance; they may be off the square */
+	closestParam(p: T): float2 {
+		const	grid	= Array.from({length: 81}, (_, k) => float2((k % 9) / 8, Math.floor(k / 9) / 8));
+		let		uv		= grid.reduce((best, g) => this.evaluate(g).sub(p).lensq() < this.evaluate(best).sub(p).lensq() ? g : best);
+		for (let i = 0; i < 32; i++) {
+			const	r	= p.sub(this.evaluate(uv)), su = this.du(uv), sv = this.dv(uv);
+			const	a	= su.lensq(), b = su.dot(sv), c = sv.lensq(), det = a * c - b * b;
+			if (!det)
+				break;
+			const	step	= float2((c * su.dot(r) - b * sv.dot(r)) / det, (a * sv.dot(r) - b * su.dot(r)) / det);
+			uv	= uv.add(step);
+			if (step.lensq() < 1e-30)
+				break;
+		}
+		return uv;
 	}
 }
-*/
-type bezier<T extends groupOps<T>> = bezier2<T> | bezier3<T>
 
-export function bezierPatchFind(patch: bezier<bezier<float2>>, p: float2, N = 16): float2 | undefined {
-	let t = float2(0.5, 0.5), best = Infinity;
-	for (let j = 0; j <= N; j++) {
-		for (let i = 0; i <= N; i++) {
-			const d = patch.evaluate(j / N).evaluate(i / N).sub(p).lensq();
-			if (d < best) {
-				best = d;
-				t = float2(i / N, j / N);
-			}
-		}
-	}
-	for (let n = 0; n < 16; n++) {
-		const r = patch.evaluate(t.y).evaluate(t.x).sub(p), a = patch.evaluate(t.y).tangent(t.x), b = patch.tangent(t.y).evaluate(t.x), det = a.x * b.y - a.y * b.x;
-		if (r.lensq() < 1e-12 || !det)
-			break;
-		t = t.sub(float2(r.x * b.y - r.y * b.x, a.x * r.y - a.y * r.x).scale(1 / det));
-	}
-	const e = 1e-6;
-	return t.x >= -e && t.y >= -e && t.x <= 1 + e && t.y <= 1 + e && patch.evaluate(t.y).evaluate(t.x).sub(p).len() < 1e-3 * (1 + p.len()) ? t : undefined;
+/** Where on a 2D patch p is, or undefined if it is not on it */
+export function bezierPatchFind(patch: bezier<bezier<float2>>, p: float2): float2 | undefined {
+	const	b	= new bezierPatch(patch), t = b.closestParam(p), e = 1e-6;
+	return t.x >= -e && t.y >= -e && t.x <= 1 + e && t.y <= 1 + e && b.evaluate(t).sub(p).len() < 1e-3 * (1 + p.len()) ? t : undefined;
 }
 
 //-----------------------------------------------------------------------------

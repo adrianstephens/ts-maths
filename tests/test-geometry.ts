@@ -1,6 +1,6 @@
 import { assert, test } from './test';
 import { float2, float3 } from '../dist/vector';
-import { bezier2, bezier3, bezierPatch3, bezier2Flatten, bezier3Flatten, bezierClosest, polygon, reduce_spline } from '../dist/geometry';
+import { bezier2, bezier3, bezierPatch, bezierPatchFind, bezier2Flatten, bezier3Flatten, bezierClosest, polygon, reduce_spline } from '../dist/geometry';
 
 const cubics = [
 	new bezier3(float2(297, 511), float2(234, 511), float2(151, 462), float2(151, 364)),	// quarter arc
@@ -69,18 +69,33 @@ test('bezier flatten stays within tolerance and keeps endpoints', () => {
 	assert(cp.length > 4);
 });
 
-test('bezierPatch3 is bilinear on an even grid, and its iso curves and tangents agree with evaluate', () => {
-	const even = new bezierPatch3(Array.from({length: 16}, (_, k) => float2((k & 3) * 10, (k >> 2) * 20)));
-	assert(even.evaluate(0.3, 0.7).sub(float2(9, 42)).len() < 1e-9);
-	const bent = new bezierPatch3(even.control.map((c, k) => c.add(float2(Math.sin(k) * 7, Math.cos(k * 3) * 5))));
-	const h = 1e-6, [u, v] = [0.4, 0.65];
-	assert(bent.isoU(v).evaluate(u).sub(bent.evaluate(u, v)).len() < 1e-9 && bent.isoV(u).evaluate(v).sub(bent.evaluate(u, v)).len() < 1e-9);
-	assert(bent.tangentU(u, v).sub(bent.evaluate(u + h, v).sub(bent.evaluate(u - h, v)).scale(0.5 / h)).len() < 1e-4);
-	assert(bent.tangentV(u, v).sub(bent.evaluate(u, v + h).sub(bent.evaluate(u, v - h)).scale(0.5 / h)).len() < 1e-4);
-	assert(bent.evaluate(1, 0).sub(bent.control[3]).len() < 1e-9 && bent.evaluate(0, 1).sub(bent.control[12]).len() < 1e-9);
+// a bicubic patch from its 16 control points, row by row from v = 0
+const patchOf = (c: (k: number) => float2) => new bezierPatch(new bezier3(...[0, 1, 2, 3].map(j =>
+	new bezier3(c(4 * j), c(4 * j + 1), c(4 * j + 2), c(4 * j + 3))) as [bezier3<float2>, bezier3<float2>, bezier3<float2>, bezier3<float2>]));
+const even = patchOf(k => float2((k & 3) * 10, (k >> 2) * 20));
+const bent = patchOf(k => float2((k & 3) * 10 + Math.sin(k) * 7, (k >> 2) * 20 + Math.cos(k * 3) * 5));
+
+test('bezierPatch is bilinear on an even grid, and its iso curves and tangents agree with evaluate', () => {
+	assert(even.evaluate(float2(0.3, 0.7)).sub(float2(9, 42)).len() < 1e-9);
+	const h = 1e-6, uv = float2(0.4, 0.65), at = (u: number, v: number) => bent.evaluate(float2(u, v));
+	assert(bent.isoU(uv.y).evaluate(uv.x).sub(bent.evaluate(uv)).len() < 1e-9 && bent.isoV(uv.x).evaluate(uv.y).sub(bent.evaluate(uv)).len() < 1e-9);
+	assert(bent.du(uv).sub(at(uv.x + h, uv.y).sub(at(uv.x - h, uv.y)).scale(0.5 / h)).len() < 1e-4);
+	assert(bent.dv(uv).sub(at(uv.x, uv.y + h).sub(at(uv.x, uv.y - h)).scale(0.5 / h)).len() < 1e-4);
+	assert(at(1, 0).sub(bent.control[3]).len() < 1e-9 && at(0, 1).sub(bent.control[12]).len() < 1e-9);
 });
 
-test('beziers nest: a cubic of quadratics evaluates as a tensor product, and a cubic of cubic rows is a bezierPatch3', () => {
+test('bezierPatch slices and maps, and finds the parameters of its points', () => {
+	const r = new float2.extent(float2(0.2, 0.5), float2(0.7, 0.9)), part = bent.slice(r), uv = float2(0.3, 0.6);
+	assert(part.evaluate(uv).sub(bent.evaluate(r.min.add(r.size().mul(uv)))).len() < 1e-9);
+	const lifted = bent.map(c => float3(c.x, c.y, c.x * 0.1));
+	assert(Math.abs(lifted.evaluate(uv).z - lifted.evaluate(uv).x * 0.1) < 1e-12);
+	for (const q of [float2(0.1, 0.9), float2(0.55, 0.35), float2(1, 0)])
+		assert(bent.closestParam(bent.evaluate(q)).sub(q).len() < 1e-9 && lifted.closestParam(lifted.evaluate(q)).sub(q).len() < 1e-9);
+	assert(bezierPatchFind(bent.rows, bent.evaluate(float2(0.55, 0.35)))!.sub(float2(0.55, 0.35)).len() < 1e-9);
+	assert(bezierPatchFind(bent.rows, float2(500, 500)) === undefined);
+});
+
+test('beziers nest: a cubic of quadratics evaluates as a tensor product', () => {
 	const q = (k: number) => new bezier2(float3(k, 0, 1), float3(k, 5, k * k), float3(k * 2, 10, -k));
 	const n = new bezier3(q(0), q(1), q(2), q(3));
 	const [u, v] = [0.3, 0.8];
@@ -89,8 +104,4 @@ test('beziers nest: a cubic of quadratics evaluates as a tensor product, and a c
 	assert(n.evaluate(u).evaluate(v).sub(direct).len() < 1e-9);
 	const halves = n.splitAt(0.4);
 	assert(halves.get(1).evaluate(0.5).evaluate(v).sub(n.evaluate(0.7).evaluate(v)).len() < 1e-9);
-
-	const patch = new bezierPatch3(Array.from({length: 16}, (_, k) => float2((k & 3) * 10 + Math.sin(k) * 7, (k >> 2) * 20 + Math.cos(k * 3) * 5)));
-	const rows = new bezier3(patch.row(0), patch.row(1), patch.row(2), patch.row(3));
-	assert(rows.evaluate(v).evaluate(u).sub(patch.evaluate(u, v)).len() < 1e-9 && rows.tangent(v).evaluate(u).sub(patch.tangentV(u, v)).len() < 1e-9);
 });

@@ -2,7 +2,7 @@ import type {groupOps} from './core.js'
 import {vops, float2, float2x3, normalise, approx_equal, mid, lerp} from './vector.js';
 import { type coeffOps, Polynomial, refine_roots, legendreTable} from './polynomial.js';
 
-const unitSquare	= new float2.extent(float2(0, 0), float2(1, 1));
+const inUnit		= (uv: float2) => uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1;
 const TAU			= 2 * Math.PI;
 
 function NewtonRaphson(F: (t: number) => number, F_prime: (t: number) => number, t: number, maxIter = 20, tol = 1e-6) {
@@ -997,24 +997,12 @@ const similar	= (m: float3x4) => square(m.x, m.y) && square(m.y, m.z) && square(
 
 /** A unit shape in its own space, as affine3d places it */
 export interface unit3d extends Pick<surfaceI<float3>, 'evaluate' | 'du' | 'dv'> {
-	kind: 'plane' | 'sphere' | 'cylinder' | 'cone';
+	kind: 'sphere' | 'cylinder' | 'cone';
 	box(r: float2.extent): float3.extent;		// holding the image of r
 	roots(o: float3, d: float3): number[];		// where o + s d meets it
 	param(q: float3, u0: number): float2;			// of the point of it nearest q, an angle u taken into [u0, u0 + 2π)
 	keeps(frame: float3x4): boolean;				// whether frame takes the point nearest q to the point nearest q's image
 }
-
-/** z = 0, over (u, v) = (x, y) */
-export const PLANE: unit3d = {
-	kind:		'plane',
-	evaluate:	uv => float3.extend(uv),
-	du:			() => float3(1, 0, 0),
-	dv:			() => float3(0, 1, 0),
-	box:		r => new float3.extent(float3.extend(r.min), float3.extend(r.max)),
-	roots:		(o, d) => d.z ? [-o.z / d.z] : [],
-	param:		q => float2(q.x, q.y),
-	keeps:		m => square(m.z, m.x) && square(m.z, m.y),
-};
 
 /** The unit sphere, over longitude u and latitude v in [-π/2, π/2] */
 export const SPHERE: unit3d = {
@@ -1064,8 +1052,8 @@ export const CONE: unit3d = {
 };
 
 /**
- * A unit shape placed by an affine map: the planes, spheres, cylinders and cones of a solid, and their stretched forms. The unit
- * square of (u, v) spans the rectangle span of the shape's own parameters
+ * A unit shape placed by an affine map: the spheres, cylinders and cones of a solid, and their stretched forms. The unit square
+ * of (u, v) spans the rectangle span of the shape's own parameters
  */
 export class affine3d extends surface<float3> {
 	private readonly keeps: boolean;
@@ -1093,6 +1081,34 @@ export class affine3d extends surface<float3> {
 		const	uo	= this.iframe.mulPos(o), ud = this.iframe.mulDir(d);
 		return this.shape.roots(uo, ud).filter(s => s > 0)
 			.map(s => ({s, uv: this.uv(this.shape.param(uo.add(ud.scale(s)), this.span.min.x))}))
-			.filter(h => unitSquare.contains(h.uv));
+			.filter(h => inUnit(h.uv));
+	}
+}
+
+/** A flat surface, o + u x + v y over the unit square of (u, v). Its frame's z is x × y, so that the inverse projects onto it */
+export class parallelogram3d extends surface<float3> {
+	readonly frame:		float3x4;
+	readonly iframe:	float3x4;
+	constructor(o: float3, x: float3, y: float3) {
+		super();
+		this.frame	= float3x4(x, y, x.cross(y), o);
+		this.iframe	= this.frame.inverse();
+	}
+	/** o + s a + t b for (s, t) in r */
+	static over(o: float3, a: float3, b: float3, r: float2.extent) {
+		const	size = r.size();
+		return new parallelogram3d(o.add(a.scale(r.min.x)).add(b.scale(r.min.y)), a.scale(size.x), b.scale(size.y));
+	}
+	evaluate(uv: float2)		{ return this.frame.mulPos(float3.extend(uv)); }
+	du()						{ return this.frame.x; }
+	dv()						{ return this.frame.y; }
+	closestParam(p: float3)		{ const q = this.iframe.mulPos(p); return float2(q.x, q.y); }
+	bounds()					{ return this.frame.transformExtent(new float3.extent(float3(0, 0, 0), float3(1, 1, 0))); }
+	slice(r: float2.extent)		{ return parallelogram3d.over(this.frame.w, this.frame.x, this.frame.y, r); }
+	transform(m: float3x4)		{ return new parallelogram3d(m.mulPos(this.frame.w), m.mulDir(this.frame.x), m.mulDir(this.frame.y)); }
+	// a ray along the plane has s infinite or NaN, and no uv in the square
+	rayHits(o: float3, d: float3): RayHit[] {
+		const	uo = this.iframe.mulPos(o), ud = this.iframe.mulDir(d), s = -uo.z / ud.z, uv = float2(uo.x + s * ud.x, uo.y + s * ud.y);
+		return s > 0 && inUnit(uv) ? [{s, uv}] : [];
 	}
 }

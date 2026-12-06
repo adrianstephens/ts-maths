@@ -568,13 +568,17 @@ interface piece<T extends groupOps<T>> extends shape<T> {
 }
 
 abstract class spline<T extends groupOps<T>, S extends piece<T>> extends shape<T> {
-	constructor(public control: T[]) { super(); }
-	create(control: T[]): this {
-		return new (this.constructor as new (conttrol: T[]) => this)(control);
+	constructor(public control: T[], public closed = false) { super(); }
+	create(control: T[], closed: boolean): this {
+		return new (this.constructor as new (control: T[], closed: boolean) => this)(control, closed);
 	}
 
-	abstract get length(): number;
-	abstract get(index: number): S;
+	abstract get degree(): number;
+	abstract piece(control: T[]): S;
+
+	// a closed spline's last piece ends on its first control point
+	get length()	{ return (this.control.length - (this.closed ? 0 : 1)) / this.degree; }
+	get(i: number)	{ return this.piece(Array.from({length: this.degree + 1}, (_, j) => this.control[(i * this.degree + j) % this.control.length])); }
 
 	[Symbol.iterator](): IterableIterator<S> {
 		let index = 0;
@@ -590,10 +594,11 @@ abstract class spline<T extends groupOps<T>, S extends piece<T>> extends shape<T
 		};
 	}
 
-	// the piece t falls in and t within it; t = 1 ends the last piece rather than starting one past it
-	private at(t: number): [number, number] {
-		const	n = this.length, i = Math.min(Math.floor(t * n), n - 1);
-		return [i, t * n - i];
+	// the piece t falls in and t within it: at a join the piece starting there, or with `end` the one ending there.
+	// An open spline's ends stay in its first and last pieces; a closed one's t runs on round it
+	private at(t: number, end = false): [number, number] {
+		const	n = this.length, i = end ? Math.ceil(t * n) - 1 : Math.floor(t * n), k = this.closed ? i : Math.min(Math.max(i, 0), n - 1);
+		return [k, t * n - k];
 	}
 	evaluate(t: number) {
 		const [i, u] = this.at(t);
@@ -614,10 +619,11 @@ abstract class spline<T extends groupOps<T>, S extends piece<T>> extends shape<T
 			sum += this.get(k).lengthTo(1);
 		return sum + this.get(i).lengthTo(u);
 	}
+	// open, from t0 to t1 >= t0; on a closed spline t1 may pass 1, to carry on round the seam
 	slice(t0: number, t1: number): this {
-		const	[i0, u0] = this.at(t0), [i1, u1] = this.at(t1);
-		const	pieces = i0 === i1 ? [this.get(i0).slice(u0, u1)] : [this.get(i0).slice(u0, 1), ...Array.from({length: i1 - i0 - 1}, (_, k) => this.get(i0 + 1 + k)), this.get(i1).slice(0, u1)];
-		return this.create(pieces.flatMap((p, k) => k ? p.control.slice(1) : p.control));
+		const	[i0, u0] = this.at(t0), [i1, u1] = this.at(t1, true);
+		const	pieces = i1 <= i0 ? [this.get(i0).slice(u0, u1 + i1 - i0)] : [this.get(i0).slice(u0, 1), ...Array.from({length: i1 - i0 - 1}, (_, k) => this.get(i0 + 1 + k)), this.get(i1).slice(0, u1)];
+		return this.create(pieces.flatMap((p, k) => k ? p.control.slice(1) : p.control), false);
 	}
 
 	bounds(this: spline<vector<T>, piece<vector<T>>>): extentOf<T>		{ return extent(this.control); }
@@ -638,12 +644,9 @@ abstract class spline<T extends groupOps<T>, S extends piece<T>> extends shape<T
 }
 
 export class polygon<T extends vops<T>> extends spline<T, line<T>> {
-	public get length() {
-		return this.control.length;
-	}
-	public get(i: number): line<T> {
-		return new line<T>(this.control[i], this.control[(i + 1) % this.control.length]);
-	}
+	constructor(control: T[], closed = true) { super(control, closed); }
+	get degree()					{ return 1; }
+	piece([a, b]: T[])	{ return new line(a, b); }
 
 	// the two coordinate axes to flatten onto: for 3D, drop the axis the Newell normal points along most
 	private axes(): [number, number] {
@@ -687,21 +690,13 @@ export class polygon<T extends vops<T>> extends spline<T, line<T>> {
 }
 
 export class bezierSpline2<T extends groupOps<T>> extends spline<T, bezier2<T>> {
-	get length() {
-		return (this.control.length - 1) / 2;
-	}
-	get(i: number): bezier2<T> {
-		return new bezier2(this.control[i * 2], this.control[i * 2 + 1], this.control[i * 2 + 2]);
-	}
+	get degree()						{ return 2; }
+	piece([a, b, c]: T[])		{ return new bezier2(a, b, c); }
 }
 
 export class bezierSpline3<T extends groupOps<T>> extends spline<T, bezier3<T>> {
-	get length() {
-		return (this.control.length - 1) / 3;
-	}
-	get(i: number): bezier3<T> {
-		return new bezier3(this.control[i * 3], this.control[i * 3 + 1], this.control[i * 3 + 2], this.control[i * 3 + 3]);
-	}
+	get degree()						{ return 3; }
+	piece([a, b, c, d]: T[])	{ return new bezier3(a, b, c, d); }
 }
 
 //-----------------------------------------------------------------------------

@@ -178,23 +178,27 @@ test('beziers nest: a cubic of quadratics evaluates as a tensor product', () => 
 	assert(halves.get(1).evaluate(0.5).evaluate(v).sub(n.evaluate(0.7).evaluate(v)).len() < 1e-9);
 });
 
-test('a spline slices through its base class, within a piece, across pieces, and up to its end', () => {
+test('a spline slices open, open or closed, within a piece, across pieces, to its end and round its seam', () => {
 	const	pts = [float2(0, 0), float2(1, 2), float2(3, 2), float2(4, 0), float2(6, 1), float2(7, 3), float2(9, 2)];
-	const	ranges = [[0.1, 0.2], [0.1, 0.9], [0.3, 1], [0, 1], [0.5, 0.75]];
 	const	near = (a: float2, b: float2) => a.sub(b).len() < 1e-9;
-	for (const s of [new bezierSpline2(pts.slice(0, 5)), new bezierSpline3(pts)]) {
+	const	open = [[0.1, 0.2], [0.1, 0.9], [0.3, 1], [0, 1], [0.5, 0.75]];
+	for (const [s, ranges] of [
+		[new bezierSpline2(pts.slice(0, 5)), open],
+		[new bezierSpline3(pts), open],
+		[new polygon(pts, false), open],
+		[new polygon(pts), [...open, [0.8, 1.3]]],
+		[new bezierSpline3(pts.slice(0, 6), true), [...open, [0.7, 1.4]]],
+	] as const) {
+		const	name = `${s.closed ? 'closed' : 'open'} ${s.constructor.name}`;
+		assert(near(s.evaluate(1), s.control[s.closed ? 0 : s.control.length - 1]), `${name} ends`);
 		for (const [t0, t1] of ranges) {
 			const	c = s.slice(t0, t1);
-			assert(near(c.evaluate(0), s.evaluate(t0)) && near(c.evaluate(1), s.evaluate(t1)), `${s.constructor.name} ${t0}..${t1} ends`);
+			assert(!c.closed && near(c.evaluate(0), s.evaluate(t0)) && near(c.evaluate(1), s.evaluate(t1)), `${name} ${t0}..${t1} ends`);
 			for (let k = 1; k < 8; k++) {
-				const	p = c.evaluate(k / 8), t = s.closestParam(p);
-				assert(near(s.evaluate(t), p) && t >= t0 - 1e-9 && t <= t1 + 1e-9, `${s.constructor.name} ${t0}..${t1} at ${k / 8}`);
+				const	p = c.evaluate(k / 8), t = s.closestParam(p), r = (t - t0 + 1) % 1;
+				assert(near(s.evaluate(t), p) && (r < t1 - t0 + 1e-9 || r > 1 - 1e-9), `${name} ${t0}..${t1} at ${k / 8}`);
 			}
 		}
 	}
-	const	poly = new polygon(pts);
-	for (const [t0, t1] of ranges) {
-		const	c = poly.slice(t0, t1).control;
-		assert(near(c[0], poly.evaluate(t0)) && near(c[c.length - 1], poly.evaluate(t1)) && c.slice(1, -1).every(p => pts.some(q => near(p, q))), `polygon ${t0}..${t1}`);
-	}
+	assert(new bezierSpline3(pts).slice(0, 0.5).length === 1 && new polygon(pts).slice(1 / 7, 3 / 7).length === 2, 'a slice ending on a join has no empty piece after it');
 });

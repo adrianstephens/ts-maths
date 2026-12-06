@@ -180,6 +180,7 @@ export function distanceToT<T extends vops<T>>(b: shape<T>, distance: number, st
 export class line<T extends vops<T>> extends shape<T> {
 	constructor(public p0: T, public p1: T) { super(); }
 
+	get control()		{ return [this.p0, this.p1]; }
 	dir() 				{ return this.p1.sub(this.p0); }
 	len() 				{ return this.dir().len(); }
 	evaluate(t: number) { return this.p0.scale(1 - t).add(this.p1.scale(t)); }
@@ -560,7 +561,13 @@ export class bezier3<T extends groupOps<T>> extends shape<T> implements groupOps
 //	splines (sequence of connected lines or beziers)
 //-----------------------------------------------------------------------------
 
-abstract class spline<T extends groupOps<T>, S extends shape<T>> extends shape<T> {
+// a spline's pieces share their end control points, so it rebuilds from its pieces' controls with each join kept once
+interface piece<T extends groupOps<T>> extends shape<T> {
+	control: T[];
+	slice(t0: number, t1: number): piece<T>;
+}
+
+abstract class spline<T extends groupOps<T>, S extends piece<T>> extends shape<T> {
 	constructor(public control: T[]) { super(); }
 	create(control: T[]): this {
 		return new (this.constructor as new (conttrol: T[]) => this)(control);
@@ -583,40 +590,38 @@ abstract class spline<T extends groupOps<T>, S extends shape<T>> extends shape<T
 		};
 	}
 
+	// the piece t falls in and t within it; t = 1 ends the last piece rather than starting one past it
+	private at(t: number): [number, number] {
+		const	n = this.length, i = Math.min(Math.floor(t * n), n - 1);
+		return [i, t * n - i];
+	}
 	evaluate(t: number) {
-		const t1 = t * this.length;
-		return this.get(Math.floor(t1)).evaluate(t1 % 1);
+		const [i, u] = this.at(t);
+		return this.get(i).evaluate(u);
 	}
 	tangent(t: number) {
-		const t1 = t * this.length;
-		return this.get(Math.floor(t1)).tangent(t1 % 1);
+		const [i, u] = this.at(t);
+		return this.get(i).tangent(u);
 	}
 	evaluateWithDir(t: number) {
-		const t1 = t * this.length;
-		return this.get(Math.floor(t1)).evaluateWithDir(t1 % 1);
+		const [i, u] = this.at(t);
+		return this.get(i).evaluateWithDir(u);
 	}
 	lengthTo(this: normedCurve & spline<T, S & normedCurve>, t: number) {
-		const t1 = t * this.length;
-		let i = 0, sum = 0;
-		while (i + 1 < t1)
-			sum += this.get(i++).lengthTo(1);
-		return sum + this.get(i).lengthTo(t1 - i);
+		const [i, u] = this.at(t);
+		let sum = 0;
+		for (let k = 0; k < i; k++)
+			sum += this.get(k).lengthTo(1);
+		return sum + this.get(i).lengthTo(u);
 	}
-	abstract slice(t0: number, t1: number): spline<T, S>;
-	//slice(t0: number, t1: number) {
-	//	const t0a = t0 * this.length, i0 = Math.floor(t0a);
-	//	const t1a = t1 * this.length, i1 = Math.floor(t1a);
-	//	if (i0 === i1) {
-	//		const b0 = this.get(i0).slice(t0a - i0, t1a - i0);
-	//		return this.create(b0.control);
-	//	}
-	//	const b0 = this.get(i0).slice(t0a - i0, 1);
-	//	const b1 = this.get(i1).slice(0, t1a - i1);
-	//	return this.create(...b0, ...this.control.slice((i0 + 1) * 2, i1 * 2), ...b1);
-	//}
+	slice(t0: number, t1: number): this {
+		const	[i0, u0] = this.at(t0), [i1, u1] = this.at(t1);
+		const	pieces = i0 === i1 ? [this.get(i0).slice(u0, u1)] : [this.get(i0).slice(u0, 1), ...Array.from({length: i1 - i0 - 1}, (_, k) => this.get(i0 + 1 + k)), this.get(i1).slice(0, u1)];
+		return this.create(pieces.flatMap((p, k) => k ? p.control.slice(1) : p.control));
+	}
 
-	bounds(this: spline<vector<T>, shape<vector<T>>>): extentOf<T>		{ return extent(this.control); }
-	closestParam(this: spline<vector<T>, shape<vector<T>>>, q: vector<T>): number {
+	bounds(this: spline<vector<T>, piece<vector<T>>>): extentOf<T>		{ return extent(this.control); }
+	closestParam(this: spline<vector<T>, piece<vector<T>>>, q: vector<T>): number {
 		let best = 0, bestDistSq = Infinity;
 		let n = 0;
 		for (const i of this) {
@@ -628,7 +633,7 @@ abstract class spline<T extends groupOps<T>, S extends shape<T>> extends shape<T
 			}
 			++n;
 		}
-		return best;
+		return best / this.length;
 	}
 }
 
@@ -638,12 +643,6 @@ export class polygon<T extends vops<T>> extends spline<T, line<T>> {
 	}
 	public get(i: number): line<T> {
 		return new line<T>(this.control[i], this.control[(i + 1) % this.control.length]);
-	}
-	slice(t0: number, t1: number) {
-		const p0 = this.evaluate(t0), p1 = this.evaluate(t1);
-		const i0 = Math.floor(t0 * this.length);
-		const i1 = Math.floor(t1 * this.length);
-		return new polygon([p0, ...this.control.slice(i0 + 1, i1 + 1), p1]);
 	}
 
 	// the two coordinate axes to flatten onto: for 3D, drop the axis the Newell normal points along most
@@ -694,17 +693,6 @@ export class bezierSpline2<T extends groupOps<T>> extends spline<T, bezier2<T>> 
 	get(i: number): bezier2<T> {
 		return new bezier2(this.control[i * 2], this.control[i * 2 + 1], this.control[i * 2 + 2]);
 	}
-	slice(t0: number, t1: number) {
-		const t0a = t0 * this.length, i0 = Math.floor(t0a);
-		const t1a = t1 * this.length, i1 = Math.floor(t1a);
-		if (i0 === i1) {
-			const b0 = this.get(i0).slice(t0a - i0, t1a - i0);
-			return new bezierSpline2([b0.c0, b0.c1, b0.c2]);
-		}
-		const b0 = this.get(i0).slice(t0a - i0, 1);
-		const b1 = this.get(i1).slice(0, t1a - i1);
-		return new bezierSpline2([b0.c0, b0.c1, ...this.control.slice((i0 + 1) * 2, i1 * 2), b1.c0, b1.c1, b1.c2]);
-	}
 }
 
 export class bezierSpline3<T extends groupOps<T>> extends spline<T, bezier3<T>> {
@@ -713,17 +701,6 @@ export class bezierSpline3<T extends groupOps<T>> extends spline<T, bezier3<T>> 
 	}
 	get(i: number): bezier3<T> {
 		return new bezier3(this.control[i * 3], this.control[i * 3 + 1], this.control[i * 3 + 2], this.control[i * 3 + 3]);
-	}
-	slice(t0: number, t1: number) {
-		const t0a = t0 * this.length, i0 = Math.floor(t0a);
-		const t1a = t1 * this.length, i1 = Math.floor(t1a);
-		if (i0 === i1) {
-			const b0 = this.get(i0).slice(t0a - i0, t1a - i0);
-			return new bezierSpline3([b0.c0, b0.c1, b0.c2, b0.c3]);
-		}
-		const b0 = this.get(i0).slice(t0a - i0, 1);
-		const b1 = this.get(i1).slice(0, t1a - i1);
-		return new bezierSpline3([b0.c0, b0.c1, b0.c2, ...this.control.slice((i0 + 1) * 3, i1 * 3), b1.c0, b1.c1, b1.c2, b1.c3]);
 	}
 }
 

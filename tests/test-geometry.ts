@@ -1,6 +1,6 @@
 import { assert, test } from './test';
 import { float2, float3, float2x3, float3x4 } from '../dist/vector';
-import { bezier2, bezier3, bezierPatch, bezierPatchFind, polygon, reduce_spline, circle, ellipse, ellipseArc, affine3d, parallelogram3d, SPHERE, CYLINDER, CONE, type shape } from '../dist/geometry';
+import { bezier2, bezier3, bezierSpline2, bezierSpline3, bezierPatch, bezierPatchFind, polygon, reduce_spline, circle, ellipse, ellipseArc, affine3d, parallelogram3d, SPHERE, CYLINDER, CONE, type shape } from '../dist/geometry';
 
 const cubics = [
 	new bezier3(float2(297, 511), float2(234, 511), float2(151, 462), float2(151, 364)),	// quarter arc
@@ -176,4 +176,25 @@ test('beziers nest: a cubic of quadratics evaluates as a tensor product', () => 
 	assert(n.evaluate(u).evaluate(v).sub(direct).len() < 1e-9);
 	const halves = n.splitAt(0.4);
 	assert(halves.get(1).evaluate(0.5).evaluate(v).sub(n.evaluate(0.7).evaluate(v)).len() < 1e-9);
+});
+
+test('a spline slices through its base class, within a piece, across pieces, and up to its end', () => {
+	const	pts = [float2(0, 0), float2(1, 2), float2(3, 2), float2(4, 0), float2(6, 1), float2(7, 3), float2(9, 2)];
+	const	ranges = [[0.1, 0.2], [0.1, 0.9], [0.3, 1], [0, 1], [0.5, 0.75]];
+	const	near = (a: float2, b: float2) => a.sub(b).len() < 1e-9;
+	for (const s of [new bezierSpline2(pts.slice(0, 5)), new bezierSpline3(pts)]) {
+		for (const [t0, t1] of ranges) {
+			const	c = s.slice(t0, t1);
+			assert(near(c.evaluate(0), s.evaluate(t0)) && near(c.evaluate(1), s.evaluate(t1)), `${s.constructor.name} ${t0}..${t1} ends`);
+			for (let k = 1; k < 8; k++) {
+				const	p = c.evaluate(k / 8), t = s.closestParam(p);
+				assert(near(s.evaluate(t), p) && t >= t0 - 1e-9 && t <= t1 + 1e-9, `${s.constructor.name} ${t0}..${t1} at ${k / 8}`);
+			}
+		}
+	}
+	const	poly = new polygon(pts);
+	for (const [t0, t1] of ranges) {
+		const	c = poly.slice(t0, t1).control;
+		assert(near(c[0], poly.evaluate(t0)) && near(c[c.length - 1], poly.evaluate(t1)) && c.slice(1, -1).every(p => pts.some(q => near(p, q))), `polygon ${t0}..${t1}`);
+	}
 });

@@ -1,6 +1,6 @@
 import { assert, test } from './test';
-import { float2, float3, float2x3 } from '../dist/vector';
-import { bezier2, bezier3, bezierPatch, bezierPatchFind, bezierClosest, polygon, reduce_spline, circle, ellipse, ellipseArc, type shape } from '../dist/geometry';
+import { float2, float3, float2x3, float3x4 } from '../dist/vector';
+import { bezier2, bezier3, bezierPatch, bezierPatchFind, bezierClosest, polygon, reduce_spline, circle, ellipse, ellipseArc, affine3d, PLANE, SPHERE, CYLINDER, CONE, type shape } from '../dist/geometry';
 
 const cubics = [
 	new bezier3(float2(297, 511), float2(234, 511), float2(151, 462), float2(151, 364)),	// quarter arc
@@ -109,6 +109,26 @@ test('an affine image of a bezier finds its nearest points, which the bezier\'s 
 	for (const p of probes)
 		assert(nearest(image, p, image.closestParam(p)), `nearest to ${p}`);
 	assert(probes.some(p => !nearest(image, p, b.closestParam(sheared.inverse().mulPos(p)))), 'the bezier\'s own nearest points would be wrong');
+});
+
+test('affine3d finds the nearest point, under a frame that keeps nearest points or one that does not', () => {
+	const r = (x0: number, y0: number, x1: number, y1: number) => new float2.extent(float2(x0, y0), float2(x1, y1));
+	const turn = float3x4(float3(0, 0.6, 0.8), float3(0, -0.8, 0.6), float3(1, 0, 0), float3(0.5, -1, 2));
+	const stretch = float3x4(float3(2, 0.3, 0), float3(-0.4, 1, 0.5), float3(0.2, 0, 0.7), float3(1, 2, -1));
+	const near = float3(1.1, 1.7, -0.4), far = float3(4, -2, 3);
+	for (const [name, shape, span] of [['plane', PLANE, r(-3, -3, 3, 3)], ['sphere', SPHERE, r(0, -1.5, 6.2, 1.5)], ['cylinder', CYLINDER, r(0, -3, 6.2, 3)], ['cone', CONE, r(0, 0.2, 6.2, 3)]] as const) {
+		for (const frame of [turn.scale(1.5), stretch]) {
+			const s = new affine3d(shape, frame, span);
+			for (const p of [near, far, s.evaluate(float2(0.3, 0.6))]) {
+				const best = Array.from({length: 201 * 201}, (_, k) => s.evaluate(float2((k % 201) / 200, Math.floor(k / 201) / 200)).sub(p).len()).reduce((a, b) => Math.min(a, b));
+				const got = s.closestPoint(p).sub(p).len();
+				assert(got <= best + 1e-9, `${name}: the nearest point to ${p} is ${got} off, a grid point ${best}`);
+			}
+		}
+	}
+	// a point of the cone's lower nappe is its own nearest point, not the one opposite it
+	const q = float3(-0.3, 0.4, -0.5), cone = new affine3d(CONE, float3x4.identity(), r(0, -1, 6.3, 1));
+	assert(cone.closestPoint(q).sub(q).len() < 1e-12, `a point on the lower nappe: ${cone.closestPoint(q)}`);
 });
 
 test('bezierPatch rayHits finds where a ray meets it, and nowhere past its edges', () => {

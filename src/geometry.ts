@@ -884,6 +884,26 @@ export abstract class surface<T extends groupOps<T>> implements surfaceI<T> {
 	distanceToPoint(this: surface<vector<T>>, p: vector<T>): number	{ return Math.sqrt(this.distanceSq(p)); }
 }
 
+/** The parameters of s nearest p, from uv: Gauss-Newton on the distance, each step halved until it brings the point nearer (a full
+ *  step overshoots where p is far off a curved surface), and damped so that a parameter s does not depend on (at a pole) stays put */
+export function nearestParam<V extends vops<V>>(s: Pick<surfaceI<V>, 'evaluate' | 'du' | 'dv'>, p: V, uv: float2): float2 {
+	const	off	= (q: float2) => s.evaluate(q).sub(p).lensq();
+	let		d	= off(uv);
+	for (let i = 0; i < 32 && d > 0; i++) {
+		const	r		= p.sub(s.evaluate(uv)), su = s.du(uv), sv = s.dv(uv);
+		const	damp	= 1e-14 * (su.lensq() + sv.lensq()), a = su.lensq() + damp, b = su.dot(sv), c = sv.lensq() + damp, det = a * c - b * b;
+		const	step	= float2((c * su.dot(r) - b * sv.dot(r)) / det, (a * sv.dot(r) - b * su.dot(r)) / det);
+		let		f		= 1;
+		while (f > 1e-9 && !(off(uv.add(step.scale(f))) < d))
+			f /= 2;
+		if (f <= 1e-9 || step.lensq() * f * f <= 1e-30)
+			break;
+		uv	= uv.add(step.scale(f));
+		d	= off(uv);
+	}
+	return uv;
+}
+
 //-----------------------------------------------------------------------------
 //	bezier patch
 //-----------------------------------------------------------------------------
@@ -900,24 +920,14 @@ export class bezierPatch<T extends vops<T>> extends surface<T> {
 	isoU(v: number)			{ return this.rows.evaluate(v); }
 	isoV(u: number)			{ return this.rows.map(row => row.evaluate(u)); }
 	map<U extends vops<U>>(f: (c: T) => U) { return new bezierPatch(this.rows.map(row => row.map(f))); }
+	transform(this: bezierPatch<float3>, m: float3x4)	{ return this.map(c => m.mulPos(c)); }
 	/** The part of it over r, as a patch over the unit square; it lies in the hull of its control points */
 	slice(r: float2.extent) { return new bezierPatch(this.rows.slice(r.min.y, r.max.y).map(row => row.slice(r.min.x, r.max.x))); }
 
-	/** The parameters nearest p: from the nearest of a 9 x 9 grid, by Gauss-Newton on the distance; they may be off the square */
+	/** The parameters nearest p: from the nearest of a 9 x 9 grid, refined by nearestParam; they may be off the square */
 	closestParam(p: T): float2 {
 		const	grid	= Array.from({length: 81}, (_, k) => float2((k % 9) / 8, Math.floor(k / 9) / 8));
-		let		uv		= grid.reduce((best, g) => this.evaluate(g).sub(p).lensq() < this.evaluate(best).sub(p).lensq() ? g : best);
-		for (let i = 0; i < 32; i++) {
-			const	r	= p.sub(this.evaluate(uv)), su = this.du(uv), sv = this.dv(uv);
-			const	a	= su.lensq(), b = su.dot(sv), c = sv.lensq(), det = a * c - b * b;
-			if (!det)
-				break;
-			const	step	= float2((c * su.dot(r) - b * sv.dot(r)) / det, (a * sv.dot(r) - b * su.dot(r)) / det);
-			uv	= uv.add(step);
-			if (step.lensq() < 1e-30)
-				break;
-		}
-		return uv;
+		return nearestParam(this, p, grid.reduce((best, g) => this.evaluate(g).sub(p).lensq() < this.evaluate(best).sub(p).lensq() ? g : best));
 	}
 	bounds()	{ return extent(this.control); }
 	// the ray is where two planes through it meet: the patch's distances from them are a patch in the plane, whose zeros
@@ -980,13 +990,18 @@ const wrap		= (a: number, u0: number) => u0 + ((a - u0) % TAU + TAU) % TAU;
 // the roots of A s² + 2B s + C
 const quadratic	= (A: number, B: number, C: number) => Polynomial([C, 2 * B, A]).realRoots();
 const box3		= (x: Interval, y: Interval, z: Interval) => new float3.extent(float3(x.min, y.min, z.min), float3(x.max, y.max, z.max));
+const square	= (a: float3, b: float3) => Math.abs(a.dot(b)) <= 1e-12 * a.len() * b.len();
+const level		= (a: float3, b: float3) => Math.abs(a.len() - b.len()) <= 1e-12 * Math.max(a.len(), b.len());
+// a frame whose columns are square to each other and of one length: a rotation, a uniform scale and a move
+const similar	= (m: float3x4) => square(m.x, m.y) && square(m.y, m.z) && square(m.z, m.x) && level(m.x, m.y) && level(m.y, m.z);
 
-/** A unit shape in its own space, as AffineSurface places it */
+/** A unit shape in its own space, as affine3d places it */
 export interface unit3d extends Pick<surfaceI<float3>, 'evaluate' | 'du' | 'dv'> {
 	kind: 'plane' | 'sphere' | 'cylinder' | 'cone';
 	box(r: float2.extent): float3.extent;		// holding the image of r
 	roots(o: float3, d: float3): number[];		// where o + s d meets it
-	param(q: float3, u0: number): float2;			// of a point on it, an angle u taken into [u0, u0 + 2π)
+	param(q: float3, u0: number): float2;			// of the point of it nearest q, an angle u taken into [u0, u0 + 2π)
+	keeps(frame: float3x4): boolean;				// whether frame takes the point nearest q to the point nearest q's image
 }
 
 /** z = 0, over (u, v) = (x, y) */
@@ -998,6 +1013,7 @@ export const PLANE: unit3d = {
 	box:		r => new float3.extent(float3.extend(r.min), float3.extend(r.max)),
 	roots:		(o, d) => d.z ? [-o.z / d.z] : [],
 	param:		q => float2(q.x, q.y),
+	keeps:		m => square(m.z, m.x) && square(m.z, m.y),
 };
 
 /** The unit sphere, over longitude u and latitude v in [-π/2, π/2] */
@@ -1013,6 +1029,7 @@ export const SPHERE: unit3d = {
 	roots:	(o, d) => quadratic(d.lensq(), o.dot(d), o.lensq() - 1),
 	// latitude by atan2, not asin, which loses half its digits near a pole
 	param:	(q, u0) => float2(wrap(Math.atan2(q.y, q.x), u0), Math.atan2(q.z, Math.hypot(q.x, q.y))),
+	keeps:	similar,
 };
 
 /** x² + y² = 1, over angle u and height v */
@@ -1024,9 +1041,10 @@ export const CYLINDER: unit3d = {
 	box:		r => box3(cosI(r.min.x, r.max.x), sinI(r.min.x, r.max.x), Interval(r.min.y, r.max.y)),
 	roots:	(o, d) => quadratic(d.x * d.x + d.y * d.y, o.x * d.x + o.y * d.y, o.x * o.x + o.y * o.y - 1),
 	param:	(q, u0) => float2(wrap(Math.atan2(q.y, q.x), u0), q.z),
+	keeps:	m => square(m.x, m.y) && level(m.x, m.y) && square(m.z, m.x) && square(m.z, m.y),
 };
 
-/** x² + y² = z², over angle u and height v (which is also the radius there) */
+/** x² + y² = z², over angle u and height v (which is also the radius there): both nappes, the lower one where v < 0 */
 export const CONE: unit3d = {
 	kind:		'cone',
 	evaluate:	({x: u, y: v}) => float3(v * Math.cos(u), v * Math.sin(u), v),
@@ -1037,7 +1055,12 @@ export const CONE: unit3d = {
 		return box3(h.mul(cosI(r.min.x, r.max.x)), h.mul(sinI(r.min.x, r.max.x)), h);
 	},
 	roots:	(o, d) => quadratic(d.x * d.x + d.y * d.y - d.z * d.z, o.x * d.x + o.y * d.y - o.z * d.z, o.x * o.x + o.y * o.y - o.z * o.z),
-	param:	(q, u0) => float2(wrap(Math.atan2(q.y, q.x), u0), q.z),
+	// in the half plane through the axis and q, the nearer of the two lines the cone meets it in: up at u, or down at u + π
+	param:	(q, u0) => {
+		const	r = Math.hypot(q.x, q.y), up = Math.max(0, (r + q.z) / 2), down = Math.max(0, (r - q.z) / 2), a = Math.atan2(q.y, q.x);
+		return (r - up) ** 2 + (q.z - up) ** 2 <= (r - down) ** 2 + (q.z + down) ** 2 ? float2(wrap(a, u0), up) : float2(wrap(a + Math.PI, u0), -down);
+	},
+	keeps:	similar,
 };
 
 /**
@@ -1045,7 +1068,11 @@ export const CONE: unit3d = {
  * square of (u, v) spans the rectangle span of the shape's own parameters
  */
 export class affine3d extends surface<float3> {
-	constructor(readonly shape: unit3d, readonly frame: float3x4, readonly span: float2.extent, readonly iframe = frame.inverse()) { super(); }
+	private readonly keeps: boolean;
+	constructor(readonly shape: unit3d, readonly frame: float3x4, readonly span: float2.extent, readonly iframe = frame.inverse()) {
+		super();
+		this.keeps = shape.keeps(frame);
+	}
 	/** the affine map from (u, v) to the shape's own parameters */
 	get uvFrame()					{ return float2x3.toBox(this.span); }
 	private local(uv: float2)		{ return this.span.min.add(uv.mul(this.span.size())); }
@@ -1056,7 +1083,11 @@ export class affine3d extends surface<float3> {
 	bounds()						{ return this.frame.transformExtent(this.shape.box(this.span)); }
 	slice(r: float2.extent)			{ return new affine3d(this.shape, this.frame, new float2.extent(this.local(r.min), this.local(r.max)), this.iframe); }
 	transform(m: float3x4)			{ return new affine3d(this.shape, m.mulAffine(this.frame), this.span, this.iframe.mulAffine(m.inverse())); }
-	closestParam(p: float3)			{ return this.uv(this.shape.param(this.iframe.mulPos(p), this.span.min.x)); }
+	// the unit shape's nearest point, refined where the frame does not keep nearest points
+	closestParam(p: float3) {
+		const	uv = this.uv(this.shape.param(this.iframe.mulPos(p), this.span.min.x));
+		return this.keeps ? uv : nearestParam(this, p, uv);
+	}
 	// an affine map keeps a ray's parameter, so the unit shape's roots are the surface's
 	rayHits(o: float3, d: float3): RayHit[] {
 		const	uo	= this.iframe.mulPos(o), ud = this.iframe.mulDir(d);

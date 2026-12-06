@@ -24,22 +24,24 @@ function GaussLegendre(t: number, F: (x: number) => number, n: number) {
 }
 */
 
-const weights5 = legendreTable(5);
+const legendre = new Map<number, [number, number][]>();
 
-function gaussLegendre(F: (t: number) => number, a: number, b: number) {
-	const h = (b - a) / 2;
-	return weights5.reduce((sum, [x, w]) => sum + w * F(a + h * (x + 1)), 0) * h;
+/** ∫ F over [a, b] by the n-point Gauss-Legendre rule */
+export function gaussLegendre(F: (t: number) => number, a: number, b: number, n = 5) {
+	const	table = legendre.get(n) ?? legendre.set(n, legendreTable(n)).get(n)!, h = (b - a) / 2;
+	return table.reduce((sum, [x, w]) => sum + w * F(a + h * (x + 1)), 0) * h;
 }
 
-// ∫ F over [a, b], a piece halved until its halves agree with it within its share of 1e-10 of the whole. The share halving
-// too is what lets a piece holding a kink in F (|c'| at a cusp) stop, where a per-piece relative test never would
-function integrate(F: (t: number) => number, a: number, b: number) {
-	const	whole	= gaussLegendre(F, a, b);
-	const	refine	= (a: number, b: number, whole: number, tol: number): number => {
-		const	m = (a + b) / 2, l = gaussLegendre(F, a, m), r = gaussLegendre(F, m, b);
-		return Math.abs(l + r - whole) <= tol ? l + r : refine(a, m, l, tol / 2) + refine(m, b, r, tol / 2);
+/** ∫ F over [a, b] by an n-point rule, a piece halved until its halves agree with it within its share of tol (by default
+ *  1e-10 of the whole), or depth times. The share halving lets a piece holding a kink in F stop, as a relative test would not */
+export function integrate(F: (t: number) => number, a: number, b: number, {points = 5, tol = undefined as number | undefined, depth = 40} = {}) {
+	const	rule	= (a: number, b: number) => gaussLegendre(F, a, b, points);
+	const	refine	= (a: number, b: number, whole: number, tol: number, depth: number): number => {
+		const	m = (a + b) / 2, l = rule(a, m), r = rule(m, b);
+		return depth <= 0 || Math.abs(l + r - whole) <= tol ? l + r : refine(a, m, l, tol / 2, depth - 1) + refine(m, b, r, tol / 2, depth - 1);
 	};
-	return refine(a, b, whole, 1e-10 * Math.abs(whole));
+	const	whole	= rule(a, b);
+	return refine(a, b, whole, tol ?? 1e-10 * Math.abs(whole), depth);
 }
 /*: [number, number][] = [
 	[-0.90618,	0.236927],

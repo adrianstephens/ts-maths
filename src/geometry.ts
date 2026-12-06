@@ -233,12 +233,6 @@ export class circle extends shape<float2> {
 		const	u = ab.perp().scale(ac.lensq()).sub(ac.perp().scale(ab.lensq())).scale(1 / d);
 		return new circle(a.add(u), u.len());
 	}
-	// inside the circle through a, b, c (anticlockwise)
-	static inside(a: float2, b: float2, c: float2, p: float2) {
-		const	dx = a.x - p.x, dy = a.y - p.y, ex = b.x - p.x, ey = b.y - p.y, fx = c.x - p.x, fy = c.y - p.y;
-		const	ap = dx * dx + dy * dy, bp = ex * ex + ey * ey, cp = fx * fx + fy * fy;
-		return dx * (ey * cp - bp * fy) - dy * (ex * cp - bp * fx) + ap * (ex * fy - ey * fx) > 0;
-	}
 	evaluate(t: number) {
 		return this.centre.add(float2.cossin(t * Math.PI * 2).scale(this.radius));
 	}

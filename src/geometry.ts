@@ -85,18 +85,12 @@ export function colinear<C extends vops<C>>(p1: C, p2: C, epsilon = 1e-9) {
 type normedCurve = {tangent(t: number): {len(): number}};
 type vector<T> = T & vops<any>;
 
-export interface curve<T extends groupOps<T>> {
-	evaluate(t: number): T;
-	tangent(t: number): T;
-	evaluateWithDir(t: number) : {pos: T, dir: T};
-	slice(t0: number, t1: number): curve<T>;		// the piece from t0 to t1, as a shape of the same kind
-}
-export abstract class shape<T extends groupOps<T>> implements curve<T> {
+export abstract class shape<T extends groupOps<T>> {
 	abstract evaluate(t: number): T;
 	abstract tangent(t: number): T;
 	abstract evaluateWithDir(t: number): {pos: T, dir: T};
 	abstract closestParam(this: normedCurve, q: T): number;
-	abstract bounds(this: curve<vector<T>>): extentOf<T>;
+	abstract bounds(this: shape<vector<T>>): extentOf<T>;
 	abstract slice(t0: number, t1: number): shape<T>;		// the piece from t0 to t1, as a shape of the same kind
 
 	transform(this: shape<float2>, m: float2x3): shape<float2>		{ return new affine2d(this, m); }
@@ -136,6 +130,10 @@ export class affine2d extends shape<float2> {
 	}
 }
 
+function distanceSqBetween<V extends vops<V>>(a: V, b: V) {
+	return a.sub(b).lensq();
+}
+
 // the vector maths of shape's distanceSq, where a vector type is in scope: a generic distanceSq would stop overrides specialising
 function distanceSqTo<V extends vops<V>>(s: {closestPoint(p: V): V}, p: V) {
 	return s.closestPoint(p).sub(p).lensq();
@@ -173,26 +171,6 @@ export function distanceToT<T extends vops<T>>(b: shape<T>, distance: number, st
 //	line
 //-----------------------------------------------------------------------------
 
-// The even-odd crossing a segment (a, b) contributes to a horizontal ray cast from p towards +x: the per-edge test
-// both the polygon and the glyph-outline distance fields run, shared here so the two cannot drift apart. Half-open
-// in y, so a vertex shared by two edges is counted by the edge arriving at it and not by the one leaving it, and
-// taken only when p is left of the crossing, since the ray goes towards +x.
-export function crossesRay(p: float2, a: float2, b: float2): boolean {
-	// (b - a) x (p - a) written out: this runs for every edge of every point asked about, so it makes nothing
-	const	c0 = p.y >= a.y;
-	return c0 === (p.y < b.y) && c0 === ((b.x - a.x) * (p.y - a.y) > (b.y - a.y) * (p.x - a.x));
-}
-
-/** How many times a closed polygon goes round p, anticlockwise positive (inside by the non-zero rule where it is not zero; contours add) */
-export function polygonWinding(p: float2, pts: float2[]): number {
-	let		w = 0;
-	for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-		if (crossesRay(p, pts[j], pts[i]))
-			w += pts[i].y > pts[j].y ? 1 : -1;
-	}
-	return w;
-}
-
 export class line<T extends vops<T>> extends shape<T> {
 	constructor(public p0: T, public p1: T) { super(); }
 
@@ -228,19 +206,12 @@ export class line2 extends line<float2> {
 		const	d = this.dir().cross(b.dir());
 		return Math.abs(d) < colinear ? mid(this.p0, b.p0) : this.evaluate(b.p0.sub(this.p0).cross(b.dir()) / d);
 	}
-	crossings(p: float2): boolean {
-		return crossesRay(p, this.p0, this.p1);
-	}
-	/** The signed crossing of a ray from p towards +x: 1 going up, -1 going down */
-	winding(p: float2) {
-		return this.crossings(p) ? (this.p1.y > this.p0.y ? 1 : -1) : 0;
-	}
 	support(dir: float2): number {
 		const d = this.dir();
 		const t = dir.cross( d);
 		return t > 0 ? this.p0.cross(d) / t : Infinity;
 	}
-
+	transform(m: float2x3)		{ return new line2(m.mulPos(this.p0), m.mulPos(this.p1)); }
 }
 
 
@@ -455,6 +426,18 @@ type polynomialOf<T> = T extends coeffOps<T> ? Polynomial<T> : never;
 // bezier2 and bezier3 gate bounds and closestParam with structural `this` types, the same in both, so a call on a bezier2 | bezier3
 // works: TypeScript intersects the `this` types of a union's methods, and bezier2<…> & bezier3<…> could be neither
 
+
+// The parameter in [0, 1] of the point of the polynomial curve s nearest p, and its squared distance, made from dot products of s's
+// coefficients: a product of vector polynomials is trimmed at an absolute epsilon, which leaves nothing of a curve a few millionths long
+function closestOnPolynomial<T extends vops<T>>(s: Polynomial<T>, p: T) {
+	const	a		= s.sub(p).c;
+	const	d		= Array<number>(2 * a.length - 1).fill(0);
+	a.forEach((ai, i) => a.forEach((aj, j) => d[i + j] += ai.dot(aj)));
+	const	dist	= Polynomial(d);
+	const	t		= [0, 1, ...dist.deriv().realRoots().filter(t => t > 0 && t < 1)].reduce((a, b) => dist.evaluate(b) < dist.evaluate(a) ? b : a);
+	return {t, distSq: dist.evaluate(t)};
+}
+
 // Beziers only need their control points to form a vector space, and form one themselves, so they nest: bezier3<bezier2<float3>>
 export class bezier2<T extends groupOps<T>> extends shape<T> implements groupOps<bezier2<T>> {
 	constructor(public c0: T, public c1: T, public c2: T) { super(); }
@@ -502,8 +485,9 @@ export class bezier2<T extends groupOps<T>> extends shape<T> implements groupOps
 			this.c0.add(this.c2).sub(this.c1.scale(2)),	//t^2
 		]) as polynomialOf<T>;
 	}
-	bounds(this: curve<vector<T>> & {control: vector<T>[]}): extentOf<T>			{ return extent(this.control); }
+	bounds(this: shape<vector<T>> & {control: vector<T>[]}): extentOf<T>				{ return extent(this.control); }
 	closestParam(this: normedCurve & {spline(): polynomialOf<vector<T>>}, q: vector<T>)	{ return closestOnPolynomial(this.spline(), q).t; }
+	transform(this: bezier2<float2>, m: float2x3)	{ return new bezier2(m.mulPos(this.c0), m.mulPos(this.c1), m.mulPos(this.c2)); }
 }
 
 export class bezier3<T extends groupOps<T>> extends shape<T> implements groupOps<bezier3<T>> {
@@ -567,16 +551,17 @@ export class bezier3<T extends groupOps<T>> extends shape<T> implements groupOps
 			this.c3.sub(this.c0).add(this.c1.sub(this.c2).scale(3))	//t^3
 		]) as polynomialOf<T>;
 	}
-	bounds(this: curve<vector<T>> & {control: vector<T>[]}): extentOf<T>			{ return extent(this.control); }
+	bounds(this: shape<vector<T>> & {control: vector<T>[]}): extentOf<T>				{ return extent(this.control); }
 	closestParam(this: normedCurve & {spline(): polynomialOf<vector<T>>}, q: vector<T>)	{ return closestOnPolynomial(this.spline(), q).t; }
+	transform(this: bezier3<float2>, m: float2x3)	{ return new bezier3(m.mulPos(this.c0), m.mulPos(this.c1), m.mulPos(this.c2), m.mulPos(this.c3)); }
 }
 
 //-----------------------------------------------------------------------------
 //	splines (sequence of connected lines or beziers)
 //-----------------------------------------------------------------------------
 
-abstract class spline<T extends groupOps<T>, S extends curve<T>> implements curve<T> {
-	constructor(public control: T[]) {}
+abstract class spline<T extends groupOps<T>, S extends shape<T>> extends shape<T> {
+	constructor(public control: T[]) { super(); }
 	create(control: T[]): this {
 		return new (this.constructor as new (conttrol: T[]) => this)(control);
 	}
@@ -610,7 +595,7 @@ abstract class spline<T extends groupOps<T>, S extends curve<T>> implements curv
 		const t1 = t * this.length;
 		return this.get(Math.floor(t1)).evaluateWithDir(t1 % 1);
 	}
-	lengthTo(this: spline<T, S & {lengthTo(t: number): number}>, t: number) {
+	lengthTo(this: normedCurve & spline<T, S & normedCurve>, t: number) {
 		const t1 = t * this.length;
 		let i = 0, sum = 0;
 		while (i + 1 < t1)
@@ -618,7 +603,6 @@ abstract class spline<T extends groupOps<T>, S extends curve<T>> implements curv
 		return sum + this.get(i).lengthTo(t1 - i);
 	}
 	abstract slice(t0: number, t1: number): spline<T, S>;
-
 	//slice(t0: number, t1: number) {
 	//	const t0a = t0 * this.length, i0 = Math.floor(t0a);
 	//	const t1a = t1 * this.length, i1 = Math.floor(t1a);
@@ -630,6 +614,22 @@ abstract class spline<T extends groupOps<T>, S extends curve<T>> implements curv
 	//	const b1 = this.get(i1).slice(0, t1a - i1);
 	//	return this.create(...b0, ...this.control.slice((i0 + 1) * 2, i1 * 2), ...b1);
 	//}
+
+	bounds(this: spline<vector<T>, shape<vector<T>>>): extentOf<T>		{ return extent(this.control); }
+	closestParam(this: spline<vector<T>, shape<vector<T>>>, q: vector<T>): number {
+		let best = 0, bestDistSq = Infinity;
+		let n = 0;
+		for (const i of this) {
+			const t = i.closestParam(q);
+			const distSq = distanceSqBetween(i.evaluate(t), q);
+			if (distSq < bestDistSq) {
+				best = t + n;
+				bestDistSq = distSq;
+			}
+			++n;
+		}
+		return best;
+	}
 }
 
 export class polygon<T extends vops<T>> extends spline<T, line<T>> {
@@ -670,13 +670,8 @@ export class polygon<T extends vops<T>> extends spline<T, line<T>> {
 		};
 	}
 
-	// even-odd: works for concave polygons; for 3D, p is tested against the polygon projected along its dominant normal axis
-	inside(p: T) {
-		const {pts, q} = this.flatten(p);
-		return pts.reduce((odd, a, k) => odd !== crossesRay(q, a, pts[(k + 1) % pts.length]), false);
-	}
-
-	// only valid for convex polygons: p must lie on the same side of every edge
+	// only valid for convex polygons: p must lie on the same side of every edge; for 3D, p is tested against the polygon
+	// projected along its dominant normal axis
 	convexInside(p: T) {
 		const {pts, q} = this.flatten(p);
 		let sign = 0;
@@ -689,11 +684,6 @@ export class polygon<T extends vops<T>> extends spline<T, line<T>> {
 			}
 		}
 		return true;
-	}
-
-	winding(p: T): number {
-		const {pts, q} = this.flatten(p);
-		return polygonWinding(q, pts);
 	}
 }
 
@@ -814,42 +804,6 @@ export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : be
 	return new bezierSpline2(p);
 }
 
-// The parameter in [0, 1] of the point of the polynomial curve s nearest p, and its squared distance, made from dot products of s's
-// coefficients: a product of vector polynomials is trimmed at an absolute epsilon, which leaves nothing of a curve a few millionths long
-function closestOnPolynomial<T extends vops<T>>(s: Polynomial<T>, p: T) {
-	const	a		= s.sub(p).c;
-	const	d		= Array<number>(2 * a.length - 1).fill(0);
-	a.forEach((ai, i) => a.forEach((aj, j) => d[i + j] += ai.dot(aj)));
-	const	dist	= Polynomial(d);
-	const	t		= [0, 1, ...dist.deriv().realRoots().filter(t => t > 0 && t < 1)].reduce((a, b) => dist.evaluate(b) < dist.evaluate(a) ? b : a);
-	return {t, distSq: dist.evaluate(t)};
-}
-
-// The parameter of the point of a quadratic or cubic Bezier nearest p, and its squared distance
-export function bezierClosest(p: float2, bez: bezier2<float2> | bezier3<float2>) {
-	return closestOnPolynomial(bez.spline(), p);
-}
-
-// Unsigned squared distance from p to the quadratic or cubic Bezier through a, control point c, and b
-export function bezierDistanceSq(p: float2, bez: bezier2<float2> | bezier3<float2>): number {
-	return bezierClosest(p, bez).distSq;
-}
-
-// The number of crossings quadratic or cubic Bezier contributes to a horizontal ray cast from p towards +x
-export function bezierCrossings(p: float2, bez: bezier2<float2> | bezier3<float2>): number {
-	const s = bez.spline().sub(p);
-	const x = s.map(c => c.x);
-	const y = s.map(c => c.y);
-	const dy = y.deriv();
-	let n = 0;
-	for (const t of y.realRoots()) {
-		if (t >= 0 && t < 1 && Math.abs(dy.evaluate(t)) > 1e-12 && x.evaluate(t) > 0)
-			++n;
-	}
-	return n;
-}
-
-
 //-----------------------------------------------------------------------------
 //	3D
 //-----------------------------------------------------------------------------
@@ -877,8 +831,10 @@ export abstract class surface<T extends groupOps<T>> implements surfaceI<T> {
 	abstract dv(uv: float2): T;
 	abstract closestParam(q: T): float2;
 	abstract bounds(): extentOf<T>;
+	abstract slice(r: float2.extent): surface<T>;
 	abstract rayHits(o: T, d: T): RayHit[];
 
+//	transform(m: float3x4): surface<T>	{ return affine3d(this, m); }
 	closestPoint(q: T): T				{ return this.evaluate(this.closestParam(q)); }
 	distanceSq(this: surface<vector<T>>, p: vector<T>): number 	{ return distanceSqTo(this, p); }
 	distanceToPoint(this: surface<vector<T>>, p: vector<T>): number	{ return Math.sqrt(this.distanceSq(p)); }
@@ -904,10 +860,45 @@ export function nearestParam<V extends vops<V>>(s: Pick<surfaceI<V>, 'evaluate' 
 	return uv;
 }
 
+
+/** A flat surface, o + u x + v y over the unit square of (u, v). Its frame's z is x × y, so that the inverse projects onto it */
+export class parallelogram3d extends surface<float3> {
+	readonly frame:		float3x4;
+	readonly iframe:	float3x4;
+	constructor(o: float3, x: float3, y: float3) {
+		super();
+		this.frame	= float3x4(x, y, x.cross(y), o);
+		this.iframe	= this.frame.inverse();
+	}
+	/** o + s a + t b for (s, t) in r */
+	static over(o: float3, a: float3, b: float3, r: float2.extent) {
+		const	size = r.size();
+		return new parallelogram3d(o.add(a.scale(r.min.x)).add(b.scale(r.min.y)), a.scale(size.x), b.scale(size.y));
+	}
+	evaluate(uv: float2)		{ return this.frame.mulPos(float3.extend(uv)); }
+	du()						{ return this.frame.x; }
+	dv()						{ return this.frame.y; }
+	closestParam(p: float3)		{ const q = this.iframe.mulPos(p); return float2(q.x, q.y); }
+	bounds()					{ return this.frame.transformExtent(new float3.extent(float3(0, 0, 0), float3(1, 1, 0))); }
+	slice(r: float2.extent)		{ return parallelogram3d.over(this.frame.w, this.frame.x, this.frame.y, r); }
+	transform(m: float3x4)		{ return new parallelogram3d(m.mulPos(this.frame.w), m.mulDir(this.frame.x), m.mulDir(this.frame.y)); }
+	// a ray along the plane has s infinite or NaN, and no uv in the square
+	rayHits(o: float3, d: float3): RayHit[] {
+		const	uo = this.iframe.mulPos(o), ud = this.iframe.mulDir(d), s = -uo.z / ud.z, uv = float2(uo.x + s * ud.x, uo.y + s * ud.y);
+		return s > 0 && inUnit(uv) ? [{s, uv}] : [];
+	}
+}
+
 //-----------------------------------------------------------------------------
 //	bezier patch
 //-----------------------------------------------------------------------------
 export type bezier<T extends groupOps<T>> = bezier2<T> | bezier3<T>;
+
+/** Where on a 2D patch p is, or undefined if it is not on it */
+export function bezierPatchFind(patch: bezier<bezier<float2>>, p: float2): float2 | undefined {
+	const	b	= new bezierPatch(patch), t = b.closestParam(p), e = 1e-6;
+	return t.x >= -e && t.y >= -e && t.x <= 1 + e && t.y <= 1 + e && b.evaluate(t).sub(p).len() < 1e-3 * (1 + p.len()) ? t : undefined;
+}
 
 /** A tensor-product patch over the unit square: a bezier in v whose control points are beziers in u */
 export class bezierPatch<T extends vops<T>> extends surface<T> {
@@ -974,11 +965,9 @@ export class bezierPatch<T extends vops<T>> extends surface<T> {
 
 }
 
-/** Where on a 2D patch p is, or undefined if it is not on it */
-export function bezierPatchFind(patch: bezier<bezier<float2>>, p: float2): float2 | undefined {
-	const	b	= new bezierPatch(patch), t = b.closestParam(p), e = 1e-6;
-	return t.x >= -e && t.y >= -e && t.x <= 1 + e && t.y <= 1 + e && b.evaluate(t).sub(p).len() < 1e-3 * (1 + p.len()) ? t : undefined;
-}
+//-----------------------------------------------------------------------------
+//	conics
+//-----------------------------------------------------------------------------
 
 const reaches	= (a: number, b: number, x: number) => Math.ceil((a - x) / TAU) <= Math.floor((b - x) / TAU);
 const cosI		= (a: number, b: number) => Interval(
@@ -1082,33 +1071,5 @@ export class affine3d extends surface<float3> {
 		return this.shape.roots(uo, ud).filter(s => s > 0)
 			.map(s => ({s, uv: this.uv(this.shape.param(uo.add(ud.scale(s)), this.span.min.x))}))
 			.filter(h => inUnit(h.uv));
-	}
-}
-
-/** A flat surface, o + u x + v y over the unit square of (u, v). Its frame's z is x × y, so that the inverse projects onto it */
-export class parallelogram3d extends surface<float3> {
-	readonly frame:		float3x4;
-	readonly iframe:	float3x4;
-	constructor(o: float3, x: float3, y: float3) {
-		super();
-		this.frame	= float3x4(x, y, x.cross(y), o);
-		this.iframe	= this.frame.inverse();
-	}
-	/** o + s a + t b for (s, t) in r */
-	static over(o: float3, a: float3, b: float3, r: float2.extent) {
-		const	size = r.size();
-		return new parallelogram3d(o.add(a.scale(r.min.x)).add(b.scale(r.min.y)), a.scale(size.x), b.scale(size.y));
-	}
-	evaluate(uv: float2)		{ return this.frame.mulPos(float3.extend(uv)); }
-	du()						{ return this.frame.x; }
-	dv()						{ return this.frame.y; }
-	closestParam(p: float3)		{ const q = this.iframe.mulPos(p); return float2(q.x, q.y); }
-	bounds()					{ return this.frame.transformExtent(new float3.extent(float3(0, 0, 0), float3(1, 1, 0))); }
-	slice(r: float2.extent)		{ return parallelogram3d.over(this.frame.w, this.frame.x, this.frame.y, r); }
-	transform(m: float3x4)		{ return new parallelogram3d(m.mulPos(this.frame.w), m.mulDir(this.frame.x), m.mulDir(this.frame.y)); }
-	// a ray along the plane has s infinite or NaN, and no uv in the square
-	rayHits(o: float3, d: float3): RayHit[] {
-		const	uo = this.iframe.mulPos(o), ud = this.iframe.mulDir(d), s = -uo.z / ud.z, uv = float2(uo.x + s * ud.x, uo.y + s * ud.y);
-		return s > 0 && inUnit(uv) ? [{s, uv}] : [];
 	}
 }

@@ -1,6 +1,6 @@
 import { assert, test } from './test';
 import { float2, float3, float2x3, float3x4 } from '../dist/vector';
-import { bezier2, bezier3, bezierPatch, bezierPatchFind, bezierClosest, polygon, reduce_spline, circle, ellipse, ellipseArc, affine3d, parallelogram3d, SPHERE, CYLINDER, CONE, type shape } from '../dist/geometry';
+import { bezier2, bezier3, bezierPatch, bezierPatchFind, polygon, reduce_spline, circle, ellipse, ellipseArc, affine3d, parallelogram3d, SPHERE, CYLINDER, CONE, type shape } from '../dist/geometry';
 
 const cubics = [
 	new bezier3(float2(297, 511), float2(234, 511), float2(151, 462), float2(151, 364)),	// quarter arc
@@ -25,23 +25,18 @@ test('reduce_spline returns a whole spline from c0 to c3', () => {
 	}
 });
 
-test('polygon.inside is even-odd and convexInside needs convexity', () => {
-	const dart = new polygon([float2(0, 0), float2(4, 0), float2(4, 4), float2(2, 1), float2(0, 4)]);
-	assert(dart.inside(float2(1, 1)) && !dart.inside(float2(2, 3)) && !dart.inside(float2(5, 1)));
+test('polygon.convexInside, in 2D and flattened from a planar 3D polygon', () => {
 	const sq = new polygon([float2(0, 0), float2(2, 0), float2(2, 2), float2(0, 2)]);
 	assert(sq.convexInside(float2(1, 1)) && !sq.convexInside(float2(3, 1)));
+	const sq3 = new polygon([float3(0, 0, 1), float3(2, 0, 1), float3(2, 2, 1), float3(0, 2, 1)]);
+	assert(sq3.convexInside(float3(1, 1, 1)) && !sq3.convexInside(float3(3, 1, 1)));
 });
 
-test('polygon.inside flattens a planar 3D polygon', () => {
-	const sq = new polygon([float3(0, 0, 1), float3(2, 0, 1), float3(2, 2, 1), float3(0, 2, 1)]);
-	assert(sq.inside(float3(1, 1, 1)) && !sq.inside(float3(3, 1, 1)) && sq.convexInside(float3(1, 1, 1)));
-});
-
-test('bezierClosest finds the nearest point of a quadratic or a cubic', () => {
+test('a quadratic or a cubic finds its own nearest point', () => {
 	for (const c of [new bezier2(float2(0, 0), float2(50, 100), float2(100, 0)), cubics[0], cubics[2]])
 		for (const t of [0.1, 0.4, 0.75]) {
-			const r = bezierClosest(c.evaluate(t), c);
-			assert(r.distSq < 1e-9 && c.evaluate(r.t).sub(c.evaluate(t)).len() < 1e-4);
+			const p = c.evaluate(t);
+			assert(c.distanceSq(p) < 1e-9 && c.evaluate(c.closestParam(p)).sub(p).len() < 1e-4);
 		}
 });
 

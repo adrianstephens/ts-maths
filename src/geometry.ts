@@ -108,26 +108,30 @@ export class affine2d extends shape<float2> {
 	bounds()						{ return this.frame.transformExtent(this.shape.bounds()); }
 	slice(t0: number, t1: number)	{ return new affine2d(this.shape.slice(t0, t1), this.frame); }
 	transform(m: float2x3)			{ return new affine2d(this.shape, m.mulAffine(this.frame)); }
-	// the inner shape's nearest point (a shape over [0, 1]) carried out is the nearest only under a similarity: it and the
-	// nearest of 33 samples are refined by Newton on (pos - p) . dir, whose dir' is taken by differences
+	// the inner shape's nearest point carried out is the nearest only under a similarity, so it is only a start
 	closestParam(p: float2) {
-		const	clamp	= (t: number) => Math.min(1, Math.max(0, t));
-		const	dist	= (t: number) => this.evaluate(t).sub(p).lensq();
-		const	nearer	= (a: number, b: number) => dist(b) < dist(a) ? b : a;
-		const	refine	= (t: number) => {
-			for (let i = 0; i < 32; i++) {
-				const	{pos, dir} = this.evaluateWithDir(t), off = pos.sub(p);
-				const	slope	= dir.lensq() + off.dot(this.tangent(t + 1e-6).sub(this.tangent(t - 1e-6)).scale(0.5e6));
-				const	next	= clamp(t - off.dot(dir) / (slope > 0 ? slope : dir.lensq()));
-				if (Math.abs(next - t) <= 1e-15)
-					break;
-				t = next;
-			}
-			return t;
-		};
-		const	starts	= [clamp(this.shape.closestParam(this.frame.inverse().mulPos(p))), Array.from({length: 33}, (_, i) => i / 32).reduce(nearer)];
-		return [...starts, ...starts.map(refine)].reduce(nearer);
+		return nearestOnCurve(this, p, 0, 1, [this.shape.closestParam(this.frame.inverse().mulPos(p))]);
 	}
+}
+
+/** The parameter in [t0, t1] of c's point nearest p: the nearest of 33 samples and of any starts, each refined by Newton on
+ *  (pos - p) . tangent, whose tangent' is taken by differences */
+export function nearestOnCurve<V extends vops<V>>(c: {evaluate(t: number): V, tangent(t: number): V}, p: V, t0 = 0, t1 = 1, starts: number[] = []): number {
+	const	clamp	= (t: number) => Math.min(t1, Math.max(t0, t));
+	const	nearest	= (ts: number[]) => ts.map(t => ({t, d: c.evaluate(t).sub(p).lensq()})).reduce((a, b) => b.d < a.d ? b : a).t;
+	const	refine	= (t: number) => {
+		for (let i = 0; i < 32; i++) {
+			const	dir		= c.tangent(t), off = c.evaluate(t).sub(p);
+			const	slope	= dir.lensq() + off.dot(c.tangent(t + 1e-6).sub(c.tangent(t - 1e-6)).scale(0.5e6));
+			const	next	= clamp(t - off.dot(dir) / (slope > 0 ? slope : dir.lensq()));
+			if (Math.abs(next - t) <= 1e-15)
+				break;
+			t = next;
+		}
+		return t;
+	};
+	const	all	= [...starts.map(clamp), nearest(Array.from({length: 33}, (_, i) => t0 + (t1 - t0) * i / 32))];
+	return nearest([...all, ...all.map(refine)]);
 }
 
 function distanceSqBetween<V extends vops<V>>(a: V, b: V) {

@@ -1,4 +1,4 @@
-import { Operators } from './core.js';
+import { Operators, type extentI } from './core.js';
 import real from './real.js';
 
 //-----------------------------------------------------------------------------
@@ -35,7 +35,7 @@ class _big implements scalar<_big, number>, powerOps<_big, number> {
 }
 */
 
-class extentB {
+class extentB implements extentI<bigint> {
 	static fromCentreExtent(centre: bigint, size: bigint) {
 		const half = size / 2n;
 		return new extentB(centre - half, centre + half);
@@ -54,11 +54,8 @@ class extentB {
 		public min: bigint,
 		public max: bigint
 	) {}
-	extent() {
-		return this.max - this.min;
-	}
-	centre() {
-		return (this.min + this.max) / 2n;
+	create(min: bigint, max: bigint) {
+		return new (this.constructor as new (min: bigint, max: bigint) => this)(min, max);
 	}
 	add(p: bigint) {
 		this.min = big.min(this.min, p);
@@ -67,6 +64,19 @@ class extentB {
 	combine(b: extentB) {
 		this.min = big.min(this.min, b.min);
 		this.max = big.max(this.max, b.max);
+	}
+	size() {
+		return this.max - this.min;
+	}
+	centre() {
+		return (this.min + this.max) / 2n;
+	}
+	clamp(p: bigint) {
+		return big.min(big.max(p, this.min), this.max);
+	}
+
+	empty() {
+		return this.min >= this.max;
 	}
 	encompasses(b: extentB) {
 		return this.min <= b.min && this.max >= b.max;
@@ -77,8 +87,20 @@ class extentB {
 	contains(p: bigint) {
 		return this.min <= p && this.max >= p;
 	}
-	clamp(p: bigint) {
-		return big.min(big.max(p, this.min), this.max);
+	union(b: extentB): this 	{ return this.create(big.min(this.min, b.min), big.max(this.max, b.max)); }
+	intersect(b: extentB): this { return this.create(big.max(this.min, b.min), big.min(this.max, b.max)); }
+
+	mul(b: extentB) {
+		const	p = [this.min * b.min, this.min * b.max, this.max * b.min, this.max * b.max];
+		return this.create(big.min(...p), big.max(...p));
+	}
+	grow(p: bigint) {
+		return this.create(this.min - p, this.max + p);
+	}
+	addFrom(items: Iterable<bigint>) {
+		for (const i of items)
+			this.add(i);
+		return this;
 	}
 }
 

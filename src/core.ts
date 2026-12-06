@@ -135,6 +135,30 @@ export interface ops<C, S=number> {
 	max(b: C):			C;
 }
 
+export interface extentI<C> {
+	min: C, max: C;
+	create(min: C, max: C):		this;
+	add(p: C):					void;
+	combine(b: extentI<C>):		void
+
+	size():						C;
+	centre():					C;
+	clamp(p: C):				C;
+//	at?(p: C):					C;
+
+	empty():					boolean;
+	encompasses(b: extentI<C>):	boolean;
+	overlaps(b: extentI<C>):	boolean;
+	contains(p: C):				boolean;
+
+	grow(p: C):					this;
+	union(b: extentI<C>):		this;
+	intersect(b: extentI<C>):	this;
+//	mul?(b: extent<C>):			this;
+	addFrom(items: Iterable<C>):this;
+}
+
+
 export type divmodto<T, R = any> = hasProperty<'divmod', (b: T)=>R>
 export type Immutable<T> = Omit<T, 'divmod'>;
 

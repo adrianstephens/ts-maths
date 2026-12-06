@@ -1,4 +1,4 @@
-import { Operators } from './core.js';
+import { Operators, type extentI } from './core.js';
 import integer from './integer.js';
 
 //-----------------------------------------------------------------------------
@@ -33,7 +33,7 @@ class _real implements scalar<_real>, powerOps<_real> {
 	toString()					{ return this.value.toString(); }
 }
 */
-class _extent {
+class _extent implements extentI<number> {
 	static fromCentreExtent(centre: number, size: number) {
 		const half = size * 0.5;
 		return new _extent(centre - half, centre + half);
@@ -48,11 +48,8 @@ class _extent {
 		public min	= Infinity,
 		public max	= -Infinity
 	) {}
-	size() {
-		return this.max - this.min;
-	}
-	centre() {
-		return (this.min + this.max) * 0.5;
+	create(min: number, max: number) {
+		return new (this.constructor as new (min: number, max: number) => this)(min, max);
 	}
 	add(p: number) {
 		this.min = Math.min(this.min, p);
@@ -62,21 +59,31 @@ class _extent {
 		this.min = Math.min(this.min, b.min);
 		this.max = Math.max(this.max, b.max);
 	}
-	encompasses(b: _extent) {
-		return this.min <= b.min && this.max >= b.max;
-	}
-	overlaps(b: _extent) {
-		return this.min <= b.max && this.max >= b.min;
-	}
-	contains(p: number) {
-		return this.min <= p && this.max >= p;
-	}
-	clamp(p: number) {
-		return Math.min(Math.max(p, this.min), this.max);
-	}
+
+	size() 						{ return this.max - this.min; }
+	centre() 					{ return (this.min + this.max) * 0.5; }
+	clamp(p: number) 			{ return Math.min(Math.max(p, this.min), this.max); }
+	at(p: number)				{ return this.min + this.size() * p; }
+
+	empty() 					{ return this.min >= this.max; }
+	encompasses(b: _extent) 	{ return this.min <= b.min && this.max >= b.max; }
+	overlaps(b: _extent) 		{ return this.min <= b.max && this.max >= b.min; }
+	contains(p: number) 		{ return this.min <= p && this.max >= p; }
+
+	union(b: _extent): this 	{ return this.create(Math.min(this.min, b.min), Math.max(this.max, b.max)); }
+	intersect(b: _extent): this { return this.create(Math.max(this.min, b.min), Math.min(this.max, b.max)); }
+
 	mul(b: _extent) {
 		const	p = [this.min * b.min, this.min * b.max, this.max * b.min, this.max * b.max];
-		return new _extent(Math.min(...p), Math.max(...p));
+		return this.create(Math.min(...p), Math.max(...p));
+	}
+	grow(p: number) {
+		return this.create(this.min - p, this.max + p);
+	}
+	addFrom(items: Iterable<number>) {
+		for (const i of items)
+			this.add(i);
+		return this;
 	}
 }
 

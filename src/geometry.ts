@@ -43,14 +43,7 @@ export function integrate(F: (t: number) => number, a: number, b: number, {point
 	const	whole	= rule(a, b);
 	return refine(a, b, whole, tol ?? 1e-10 * Math.abs(whole), depth);
 }
-/*: [number, number][] = [
-	[-0.90618,	0.236927],
-	[-0.538469,	0.478629],
-	[ 0,		0.568889],
-	[ 0.538469,	0.478629],
-	[ 0.90618,	0.236927]
-];
-*/
+
 export class plane<T extends vops<T>> {
 	static fromVert<T  extends vops<T>>(n: T, p: T) {
 		n = normalise(n);
@@ -70,8 +63,8 @@ export class plane2 extends plane<float2> {
 }
 
 export class plane3 extends plane<float3> {
-	static fromVerts(p0: float3, p1: float3) {
-		return plane.fromVert(p1.sub(p0).perp(), p0);
+	static fromVerts(p0: float3, p1: float3, p2: float3) {
+		return plane.fromVert(p1.sub(p0).cross(p2), p0);
 	}
 }
 
@@ -83,21 +76,20 @@ export function colinear<C extends vops<C>>(p1: C, p2: C, epsilon = 1e-9) {
 //	shape
 //-----------------------------------------------------------------------------
 
-// lengthTo, closestParam and bounds only make sense for some values (with a length, a min and max): the `this` type gates the call
-type normedCurve = {tangent(t: number): {len(): number}};
+// lengthTo, closestParam and bounds only make sense for vectors (with a length, a min and max): the `this` type gates the call
 type vector<T> = T & vops<any>;
 
 export abstract class shape<T extends groupOps<T>> {
 	abstract evaluate(t: number): T;
 	abstract tangent(t: number): T;
 	abstract evaluateWithDir(t: number): {pos: T, dir: T};
-	abstract closestParam(this: normedCurve, q: T): number;
+	abstract closestParam(this: shape<vector<T>>, q: T): number;
 	abstract bounds(this: shape<vector<T>>): extentOf<T>;
 	abstract slice(t0: number, t1: number): shape<T>;		// the piece from t0 to t1, as a shape of the same kind
 
 	transform(this: shape<float2>, m: float2x3): shape<float2>		{ return new affine2d(this, m); }
-	lengthTo(this: normedCurve, t: number): number					{ return integrate(u => this.tangent(u).len(), 0, t); }
-	closestPoint(this: shape<T> & normedCurve, q: T): T				{ return this.evaluate(this.closestParam(q)); }
+	lengthTo(this: shape<vector<T>>, t: number): number				{ return integrate(u => this.tangent(u).len(), 0, t); }
+	closestPoint(this: shape<vector<T>>, q: vector<T>): T			{ return this.evaluate(this.closestParam(q)); }
 	distanceSq(this: shape<vector<T>>, p: vector<T>): number 		{ return distanceSqTo(this, p); }
 	distanceToPoint(this: shape<vector<T>>, p: vector<T>): number	{ return Math.sqrt(this.distanceSq(p)); }
 }
@@ -487,7 +479,7 @@ export class bezier2<T extends groupOps<T>> extends shape<T> implements groupOps
 		]) as polynomialOf<T>;
 	}
 	bounds(this: shape<vector<T>> & {control: vector<T>[]}): extentOf<T>				{ return extent(this.control); }
-	closestParam(this: normedCurve & {spline(): polynomialOf<vector<T>>}, q: vector<T>)	{ return closestOnPolynomial(this.spline(), q).t; }
+	closestParam(this: shape<vector<T>> & {spline(): polynomialOf<vector<T>>}, q: vector<T>)	{ return closestOnPolynomial(this.spline(), q).t; }
 	transform(this: bezier2<float2>, m: float2x3)	{ return new bezier2(m.mulPos(this.c0), m.mulPos(this.c1), m.mulPos(this.c2)); }
 }
 
@@ -553,7 +545,7 @@ export class bezier3<T extends groupOps<T>> extends shape<T> implements groupOps
 		]) as polynomialOf<T>;
 	}
 	bounds(this: shape<vector<T>> & {control: vector<T>[]}): extentOf<T>				{ return extent(this.control); }
-	closestParam(this: normedCurve & {spline(): polynomialOf<vector<T>>}, q: vector<T>)	{ return closestOnPolynomial(this.spline(), q).t; }
+	closestParam(this: shape<vector<T>> & {spline(): polynomialOf<vector<T>>}, q: vector<T>)	{ return closestOnPolynomial(this.spline(), q).t; }
 	transform(this: bezier3<float2>, m: float2x3)	{ return new bezier3(m.mulPos(this.c0), m.mulPos(this.c1), m.mulPos(this.c2), m.mulPos(this.c3)); }
 }
 
@@ -612,7 +604,7 @@ abstract class spline<T extends groupOps<T>, S extends piece<T>> extends shape<T
 		const [i, u] = this.at(t);
 		return this.get(i).evaluateWithDir(u);
 	}
-	lengthTo(this: normedCurve & spline<T, S & normedCurve>, t: number) {
+	lengthTo(this: spline<vector<T>, piece<vector<T>>>, t: number) {
 		const [i, u] = this.at(t);
 		let sum = 0;
 		for (let k = 0; k < i; k++)
@@ -780,7 +772,7 @@ export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : be
 //	3D
 //-----------------------------------------------------------------------------
 
-import real from '@isopodlabs/maths/real';
+import real from './real.js';
 import { float3, float3x4, extent, extentV, type extentOf } from './vector.js';
 
 type Interval = real.extent;
@@ -795,6 +787,7 @@ export interface surfaceI<T extends groupOps<T>> {
 	dv(uv: float2): T;
 	closestParam(q: T): float2;
 	bounds(): extentOf<T>;
+	slice(r: float2.extent): surfaceI<T>;
 	rayHits(o: T, d: T): RayHit[];
 }
 export abstract class surface<T extends groupOps<T>> implements surfaceI<T> {

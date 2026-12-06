@@ -1,4 +1,4 @@
-import { groupOps, arithmeticOps, scalar, scalarExt, hasop} from './core.js';
+import { groupOps, arithmeticOps, scalar, scalarExt, hasop, type extentI} from './core.js';
 import { tempMatN, tempMatT } from './linear.js';
 
 // Core axis types
@@ -593,7 +593,7 @@ export function mulExt<C extends vops<C>, R extends string>(a: matOps<C, R>, v: 
 // general vector extent
 //-----------------------------------------------------------------------------
 
-export class extentV<C extends vops<C>> {
+export class extentV<C extends vops<C>> implements extentI<C> {
 //	static fromCentreHalf<C extends vops<C>>(centre: C, half: C)		{ return new extentV<C>(centre.sub(half), centre.add(half)); }
 //	static fromCentreExtent<C extends vops<C>>(centre: C, size: C)	{ return extentV.fromCentreHalf(centre, size.scale(0.5)); }
 //	static fromSize<C extends vops<C>>(origin: C, size: C) 			{ return new extentV<C>(origin, origin.add(size)); }
@@ -601,22 +601,8 @@ export class extentV<C extends vops<C>> {
 
 	constructor(public min: C, public max: C) {
 	}
-	create(min: C, max: C): this {
-		return new (this.constructor as new (min: C, max: C) => this)(min, max);
-	}
-	ordered(a: C, b: C): this {
-		return this.create(a.min(b), a.max(b));
-	}
-	empty() {
-		return this.min.min(this.max).eq(this.max);
-	}
-	// how big it is, in each direction
-	size() {
-		return this.max.sub(this.min);
-	}
-	centre() {
-		return mid(this.min, this.max);
-	}
+	create(min: C, max: C): this 	{ return new (this.constructor as new (min: C, max: C) => this)(min, max); }
+	ordered(a: C, b: C): this 		{ return this.create(a.min(b), a.max(b)); }
 	add(p: C) {
 		this.min = this.min.min(p);
 		this.max = this.max.max(p);
@@ -625,38 +611,28 @@ export class extentV<C extends vops<C>> {
 		this.min = this.min.min(b.min);
 		this.max = this.max.max(b.max);
 	}
-	union(b: extentV<C>): this {
-		return this.create(this.min.min(b.min), this.max.max(b.max));
-	}
-	intersect(b: extentV<C>): this {
-		return this.create(this.min.max(b.min), this.max.min(b.max));
-	}
-	// moved by a vector
-	translate(v: C): this {
-		return this.create(this.min.add(v), this.max.add(v));
-	}
-	// scaled about the origin, by a number or (as an extent of a different shape in each direction) a vector
-	scale(k: number): this {
-		return this.ordered(this.min.scale(k), this.max.scale(k));
-	}
-	mul(v: C): this {
-		return this.ordered(this.min.mul(v), this.max.mul(v));
-	}
-	grow(p: C) {
-		return this.create(this.min.sub(p), this.max.add(p));
-	}
-	encompasses(b: extentV<C>) {
-		return this.min.min(b.min).eq(this.min) && this.max.max(b.max).eq(this.max);
-	}
-	overlaps(b: extentV<C>) {
-		return this.min.min(b.max).eq(this.min) && this.max.max(b.min).eq(this.max);
-	}
-	contains(p: C) {
-		return this.min.min(p).eq(this.min) && this.max.max(p).eq(this.max);
-	}
-	clamp(p: C) {
-		return p.min(this.max).max(this.min);
-	}
+
+	size() 							{ return this.max.sub(this.min); }
+	centre() 						{ return mid(this.min, this.max); }
+	clamp(p: C) 					{ return p.min(this.max).max(this.min); }
+//	at(p: C) 						{ return this.min.add(this.size().mul(p)); }
+
+	empty() 						{ return this.min.min(this.max).eq(this.max); }
+	encompasses(b: extentV<C>) 		{ return this.min.min(b.min).eq(this.min) && this.max.max(b.max).eq(this.max); }
+	overlaps(b: extentV<C>) 		{ return this.min.min(b.max).eq(this.min) && this.max.max(b.min).eq(this.max); }
+	contains(p: C) 					{ return this.min.min(p).eq(this.min) && this.max.max(p).eq(this.max); }
+
+	grow(p: C)						{ return this.create(this.min.sub(p), this.max.add(p)); }
+	union(b: extentV<C>)			{ return this.create(this.min.min(b.min), this.max.max(b.max)); }
+	intersect(b: extentV<C>)		{ return this.create(this.min.max(b.min), this.max.min(b.max)); }
+	translate(v: C)					{ return this.create(this.min.add(v), this.max.add(v)); }
+	scale(k: number)				{ return this.ordered(this.min.scale(k), this.max.scale(k)); }
+	//mul(b: extentV<C>): this {
+	//	const r = this.create(this.min.mul(b.min), this.max.mul(b.max));
+	//	r.add(this.min.mul(b.max));
+	//	r.add(this.max.mul(b.min));
+	//	return r;
+	//}
 	addFrom(items: Iterable<C>) {
 		for (const i of items)
 			this.add(i);
@@ -783,7 +759,7 @@ class extent2 extends extentV<float2> {
 
 export const float2 = Object.assign(
 	function(x: number, y: number) {
-		return new _float2(x, y);
+		return new _float2(x, y) as float2;
 	}, {
 	// statics
 	load(i: Iterable<number>)	{ const [x, y] = i; return float2(x, y); },
@@ -825,6 +801,7 @@ export function max_circle_point(m: float2x2) {
 // float2x2
 export type float2x2 = mat<float2, E2> & {
 	mulPos(v: vec<number, E2>): float2;
+	to3x3()	: float3x3;
 };
 class _float2x2 extends matClass<float2, E2>() {
 	constructor(x: float2, y: float2)	{ super(); this.x = x; this.y = y; }
@@ -832,6 +809,7 @@ class _float2x2 extends matClass<float2, E2>() {
 	mulPos(v: vec<number, E2>)	{ return this.mul(v); }
 	det()				{ return this.x.cross(this.y); }
 	inverse(): this		{ const r = 1 / this.det(); return this.create(float2(this.y.y * r, -this.x.y * r), float2(-this.y.x * r, this.x.x * r)); }
+	to3x3()				{ return float3x3(float3.extend(this.x), float3.extend(this.y), float3(0, 0, 1)); }
 }
 export const float2x2 = Object.assign(
 	function(x: float2, y: float2): float2x2 {
@@ -850,6 +828,7 @@ export type float2x3 = mat<float2, E3> & {
 	mulDir(v: vec<number, E2>): float2;
 	mulAffine(this: float2x3, b: float2x3|float2x2): float2x3;
 	transformExtent(e: float2.extent): float2.extent;
+	to3x3()	: float3x3;
 };
 
 class _float2x3 extends matClass<float2, E3>() {
@@ -868,6 +847,7 @@ class _float2x3 extends matClass<float2, E3>() {
 		const c = this.mulPos(e.centre()), h = e.size().scale(0.5);
 		return float2.extent.fromCentreHalf(c, this.x.abs().scale(h.x).add(this.y.abs().scale(h.y)));
 	}
+	to3x3()		{ return float3x3(float3.extend(this.x), float3.extend(this.y), float3.extend(this.z, 1)); }
 }
 export const float2x3 = Object.assign(
 	function(x: float2, y: float2, z: float2): float2x3 {
@@ -928,9 +908,27 @@ class _float3 extends vecClass<float3>() {
 	}
 }
 
+class extent3 extends extentV<float3> {
+	static fromCentreHalf(centre: float3, half: float3)		{ return new extent3(centre.sub(half), centre.add(half)); }
+	static fromCentreExtent(centre: float3, size: float3)	{ return extent3.fromCentreHalf(centre, size.scale(0.5)); }
+	static fromSize(origin: float3, size: float3)			{ return new extent3(origin, origin.add(size)); }
+	static from<U extends Iterable<float3>>(items: U)		{ return (new extent3).addFrom(items); }
+	constructor(
+		min = float3(Infinity, Infinity, Infinity),
+		max = float3(-Infinity, -Infinity, -Infinity),
+	) {
+		super(min, max);
+	}
+	// within tol of each other
+	overlaps(b: extentV<float3>, tol = 0) {
+		return this.min.x <= b.max.x + tol && this.max.x >= b.min.x - tol && this.min.y <= b.max.y + tol && this.max.y >= b.min.y - tol
+			&& this.min.z <= b.max.z + tol && this.max.z >= b.min.z - tol;
+	}
+}
+
 export const float3 = Object.assign(
 	function(x: number, y: number, z: number) {
-		return new _float3(x, y, z);
+		return new _float3(x, y, z) as float3;
 	}, {
 	// statics
 	load(i: Iterable<number>)	{ const [x, y, z] = i; return float3(x, y, z); },
@@ -965,23 +963,7 @@ export const float3 = Object.assign(
 	mirror(n: float3) {
 		return float3x3(float3(1, 0, 0).sub(n.scale(2 * n.x)), float3(0, 1, 0).sub(n.scale(2 * n.y)), float3(0, 0, 1).sub(n.scale(2 * n.z)));
 	},
-	extent: class C extends extentV<float3> {
-		static fromCentreHalf(centre: float3, half: float3)		{ return new C(centre.sub(half), centre.add(half)); }
-		static fromCentreExtent(centre: float3, size: float3)	{ return C.fromCentreHalf(centre, size.scale(0.5)); }
-		static fromSize(origin: float3, size: float3)			{ return new C(origin, origin.add(size)); }
-		static from<U extends Iterable<float3>>(items: U)		{ return (new C).addFrom(items); }
-		constructor(
-			min = float3(Infinity, Infinity, Infinity),
-			max = float3(-Infinity, -Infinity, -Infinity),
-		) {
-			super(min, max);
-		}
-		// within tol of each other
-		overlaps(b: extentV<float3>, tol = 0) {
-			return this.min.x <= b.max.x + tol && this.max.x >= b.min.x - tol && this.min.y <= b.max.y + tol && this.max.y >= b.min.y - tol
-				&& this.min.z <= b.max.z + tol && this.max.z >= b.min.z - tol;
-		}
-	}
+	extent: extent3
 });
 Object.defineProperties(_float3.prototype, Object.fromEntries(make_swizzles3(E3, float2, float3)));
 export namespace float3 {
@@ -997,6 +979,7 @@ export type float3x3 = mat<float3, E3> & {
 	project(p: float2): float3;
 	// the extent of the corners of an extent, carried so; nowhere if any of them goes behind the horizon
 	transformExtent(e: float2.extent): float2.extent | undefined;
+	to4x4(z?: number): float4x4;
 };
 class _float3x3 extends matClass<float3, E3>() {
 	constructor(x: float3, y: float3, z: float3)	{ super(); this.x = x; this.y = y; this.z = z; }
@@ -1028,6 +1011,11 @@ class _float3x3 extends matClass<float3, E3>() {
 		}
 		return out;
 	}
+		// a homography of a plane as the matrix of (x, y, z, 1): the plane at depth 0, the divisor in w, z left as it is (or `z` times it)
+	to4x4(z = 1) {
+		return float4x4(float4(this.x.x, this.x.y, 0, this.x.z), float4(this.y.x, this.y.y, 0, this.y.z), float4(0, 0, z, 0), float4(this.z.x, this.z.y, 0, this.z.z));
+	}
+
 }
 export const float3x3 = Object.assign(
 	function(x: float3, y: float3, z: float3): float3x3 {
@@ -1041,16 +1029,12 @@ export const float3x3 = Object.assign(
 	translate(t: float2) {
 		return float3x3(float3(1, 0, 0), float3(0, 1, 0), float3(t.x, t.y, 1));
 	},
-	// a 2D transform, to work on the points of a plane as a homography
-	from2D(m: float2x2|float2x3) {
-		return float3x3(float3(m.x.x, m.x.y, 0), float3(m.y.x, m.y.y, 0), 'z' in m ? float3(m.z.x, m.z.y, 1) : float3(0, 0, 1));
-	},
 	// the homography which takes the corners of an extent (top left, top right, bottom right, bottom left) to those of a quadrilateral
 	toQuad(q: float2[]): float3x3 {
 		// the unit square to the quadrilateral (Heckbert)
 		const s = q[0].sub(q[1]).add(q[2]).sub(q[3]);
 		if (Math.abs(s.x) < 1e-9 && Math.abs(s.y) < 1e-9) {
-			return this.from2D(float2x3(q[1].sub(q[0]), q[3].sub(q[0]), q[0]));
+			return float2x3(q[1].sub(q[0]), q[3].sub(q[0]), q[0]).to3x3();
 		} else {
 			//const [{x: x0, y: y0}, {x: x1, y: y1}, {x: x2, y: y2}, {x: x3, y: y3}] = q;
 			const d1 = q[1].sub(q[2]), d2 = q[3].sub(q[2]);
@@ -1060,23 +1044,7 @@ export const float3x3 = Object.assign(
 		}
 	},
 	boxToQuad(r: float2.extent, q: float2[]): float3x3 {
-		// the unit square to the quadrilateral (Heckbert)
-		/*
-		const s = q[0].sub(q[1]).add(q[2]).sub(q[3]);
-		let square: float3x3;
-		if (Math.abs(s.x) < 1e-9 && Math.abs(s.y) < 1e-9) {
-			square = this.from2D(float2x3(q[1].sub(q[0]), q[3].sub(q[0]), q[0]));
-			//square = float3x3(float3(x1 - x0, y1 - y0, 0), float3(x3 - x0, y3 - y0, 0), float3(x0, y0, 1));
-		} else {
-			//const [{x: x0, y: y0}, {x: x1, y: y1}, {x: x2, y: y2}, {x: x3, y: y3}] = q;
-			const d1 = q[1].sub(q[2]), d2 = q[3].sub(q[2]);
-			const den = d1.cross(d2);
-			const g = s.cross(d2) / den, k = d1.cross(s) / den;
-			square = float3x3(float3.extend(q[1].scale(1 + g).sub(q[0]), g), float3.extend(q[3].scale(1 + k).sub(q[0]), k), float3.extend(q[0], 1));
-			//square = float3x3(float3(x1 - x0 + g * x1, y1 - y0 + g * y1, g), float3(x3 - x0 + k * x3, y3 - y0 + k * y3, k), float3(x0, y0, 1));
-		}
-			*/
-		return this.toQuad(q).matmul(this.from2D(float2x3.toBox(r)).inverse());
+		return this.toQuad(q).matmul(float2x3.toBox(r).to3x3().inverse());
 	},
 	basis(dir: float3): float3x3 {
 		const z = normalise(dir);
@@ -1191,9 +1159,18 @@ class _float4 extends vecClass<float4>() {
 	len()				{ return Math.sqrt(this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w); }
 }
 
+class extent4 extends extentV<float4> {
+	constructor(
+		min = float4.broadcast(Infinity),
+		max = float4.broadcast(-Infinity),
+	) {
+		super(min, max);
+	}
+}
+
 export const float4 = Object.assign(
 	function(x: number, y: number, z: number, w: number) {
-		return new _float4(x, y, z, w);
+		return new _float4(x, y, z, w) as float4;
 	}, {
 	// statics
 	load(i: Iterable<number>)	{ const [x, y, z, w] = i; return float4(x, y, z, w); },
@@ -1204,15 +1181,10 @@ export const float4 = Object.assign(
 			s = float4.broadcast(s);
 		return float4x4(float4(s.x, 0, 0, 0), float4(0, s.y, 0, 0), float4(0, 0, s.z, 0), float4(0, 0, 0, s.w));
 	},
-	extent: class extends extentV<float4> {
-		constructor(
-			min = float4.broadcast(Infinity),
-			max = float4.broadcast(-Infinity),
-		) {
-			super(min, max);
-		}
-	}
+	extent: extent4
+	
 });
+
 Object.defineProperties(_float4.prototype, Object.fromEntries(make_swizzles4(E4, float2, float3, float4)));
 export namespace float4 {
 	export type extent = InstanceType<typeof float4.extent>;
@@ -1237,10 +1209,6 @@ export const float4x4 = Object.assign(
 	// statics
 	identity() {
 		return float4x4(float4(1,0,0,0), float4(0,1,0,0), float4(0,0,1,0), float4(0,0,0,1));
-	},
-	// a homography of a plane as the matrix of (x, y, z, 1): the plane at depth 0, the divisor in w, z left as it is (or `z` times it)
-	from2D(h: float3x3, z = 1) {
-		return float4x4(float4(h.x.x, h.x.y, 0, h.x.z), float4(h.y.x, h.y.y, 0, h.y.z), float4(0, 0, z, 0), float4(h.z.x, h.z.y, 0, h.z.z));
 	},
 	// OpenGL-style projection; focal = 1 / tan(fovy / 2)
 	perspective(focal: number, aspect: number, near: number, far: number) {

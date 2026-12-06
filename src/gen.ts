@@ -1,4 +1,4 @@
-import { Operators, arithmeticOps, scalar, arrayOf, isType, hasop0, hasop, canop, divmodto, Immutable, builtinNumber } from './core.js';
+import { Operators, arithmeticOps, scalar, arrayOf, isType, hasop0, hasop, canop, divmodto, Immutable, builtinNumber, type extentI } from './core.js';
 import real from './real.js';
 import big from './big.js';
 
@@ -6,8 +6,8 @@ import big from './big.js';
 // Generics
 //-----------------------------------------------------------------------------
 
-class extentT<T extends hasop<'add'|'sub'|'lt'>> {
-	static fromCentreExtent<T extends scalar<T>>(centre: T, size: T) {
+class extentT<T extends hasop<'add'|'sub'|'lt'>> implements extentI<T> {
+	static fromTentreExtent<T extends scalar<T>>(centre: T, size: T) {
 		const half = size.scale(0.5);
 		return new extentT(centre.sub(half), centre.add(half));
 	}
@@ -25,11 +25,8 @@ class extentT<T extends hasop<'add'|'sub'|'lt'>> {
 		public min:T,
 		public max:T
 	) {}
-	extent() {
-		return this.max.sub(this.min);
-	}
-	centre() {
-		return this.min.add(this.max).scale(0.5);
+	create(min: T, max: T) {
+		return new (this.constructor as new (min: T, max: T) => this)(min, max);
 	}
 	add(p: T) {
 		this.min = gen.min(this.min, p);
@@ -39,6 +36,16 @@ class extentT<T extends hasop<'add'|'sub'|'lt'>> {
 		this.min = gen.min(this.min, b.min);
 		this.max = gen.max(this.max, b.max);
 	}
+	size() {
+		return this.max.sub(this.min);
+	}
+	centre() {
+		return this.min.add(this.max).scale(0.5);
+	}
+	clamp(p: T) {
+		return gen.min(gen.max(p, this.min), this.max);
+	}
+	empty() 						{ return gen.lt(this.max, this.min); }
 	encompasses(b: extentT<T>) {
 		return !b.min.lt(this.min) && !this.max.lt(b.max);
 	}
@@ -48,9 +55,16 @@ class extentT<T extends hasop<'add'|'sub'|'lt'>> {
 	contains(p: T) {
 		return !p.lt(this.min) && !this.max.lt(p);
 	}
-	clamp(p: T) {
-		return gen.min(gen.max(p, this.min), this.max);
+
+	grow(p: T)						{ return this.create(this.min.sub(p), this.max.add(p)); }
+	union(b: extentT<T>)			{ return this.create(gen.min(this.min, b.min), gen.max(this.max, b.max)); }
+	intersect(b: extentT<T>)		{ return this.create(gen.max(this.min, b.min), gen.min(this.max, b.max)); }
+	addFrom(items: Iterable<T>) {
+		for (const i of items)
+			this.add(i);
+		return this;
 	}
+
 }
 
 export type denominatorOps = hasop<'from'|'recip'|'lt'> & divmodto<any>;

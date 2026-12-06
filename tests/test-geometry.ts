@@ -1,6 +1,6 @@
 import { assert, test } from './test';
 import { float2, float3, float2x3, float3x4 } from '../dist/vector';
-import { bezier2, bezier3, bezierSpline2, bezierSpline3, bezierPatch, bezierPatchFind, polygon, reduce_spline, circle, ellipse, ellipseArc, affine3d, parallelogram3d, SPHERE, CYLINDER, CONE, type shape } from '../dist/geometry';
+import { bezier2, bezier3, bezierSpline2, bezierSpline3, bezierPatch, bezierPatchFind, polygon, reduce_spline, circle, ellipse, ellipseArc, affine3d, parallelogram3d, SPHERE, CYLINDER, CONE, type shape, type patchRow } from '../dist/geometry';
 
 const cubics = [
 	new bezier3(float2(297, 511), float2(234, 511), float2(151, 462), float2(151, 364)),	// quarter arc
@@ -201,4 +201,35 @@ test('a spline slices open, open or closed, within a piece, across pieces, to it
 		}
 	}
 	assert(new bezierSpline3(pts).slice(0, 0.5).length === 1 && new polygon(pts).slice(1 / 7, 3 / 7).length === 2, 'a slice ending on a join has no empty piece after it');
+});
+
+// a straight row that is not a bezier, to patch with: any curve that is a vector space and held in its control points' hull will do
+class segment implements patchRow<segment, float3> {
+	constructor(readonly a: float3, readonly b: float3) {}
+	dup()					{ return new segment(this.a, this.b); }
+	neg()					{ return new segment(this.a.neg(), this.b.neg()); }
+	scale(k: number)		{ return new segment(this.a.scale(k), this.b.scale(k)); }
+	add(s: segment)			{ return new segment(this.a.add(s.a), this.b.add(s.b)); }
+	sub(s: segment)			{ return new segment(this.a.sub(s.a), this.b.sub(s.b)); }
+	evaluate(t: number)		{ return this.a.scale(1 - t).add(this.b.scale(t)); }
+	tangent()				{ return this.b.sub(this.a); }
+	slice(t0: number, t1: number)	{ return new segment(this.evaluate(t0), this.evaluate(t1)); }
+	get control()			{ return [this.a, this.b]; }
+}
+
+test('a patch over rows of any curve type is the surface its rows make', () => {
+	const	ends	= [[float3(0, 0, 0), float3(3, 0, 1)], [float3(0, 1, 2), float3(3, 1, -1)], [float3(0, 2, 0), float3(3, 2, 1)]];
+	const	ruled	= new bezierPatch(new bezier2(...ends.map(([a, b]) => new segment(a, b)) as [segment, segment, segment]));
+	const	same	= new bezierPatch(new bezier2(...ends.map(([a, b]) => new bezier2(a, a.add(b).scale(0.5), b)) as [bezier2<float3>, bezier2<float3>, bezier2<float3>]));
+	const	near	= (a: float3, b: float3) => a.sub(b).len() < 1e-9;
+	const	part	= new float2.extent(float2(0.2, 0.1), float2(0.7, 0.8));
+	for (const uv of [float2(0, 0), float2(0.3, 0.6), float2(1, 0.25), float2(0.5, 1)]) {
+		assert(near(ruled.evaluate(uv), same.evaluate(uv)) && near(ruled.du(uv), same.du(uv)) && near(ruled.dv(uv), same.dv(uv)), `at ${uv.x},${uv.y}`);
+		assert(near(ruled.slice(part).evaluate(uv), same.slice(part).evaluate(uv)), `sliced, at ${uv.x},${uv.y}`);
+	}
+	assert(near(ruled.bounds().min, same.bounds().min) && near(ruled.bounds().max, same.bounds().max), 'bounds');
+	const	p = float3(1.2, 0.7, 3), o = float3(1.1, 0.9, 5), d = float3(0.1, -0.2, -1);
+	assert(ruled.closestParam(p).sub(same.closestParam(p)).len() < 1e-6, 'nearest point');
+	const	hits = ruled.rayHits(o, d), want = same.rayHits(o, d);
+	assert(hits.length === 1 && want.length === 1 && Math.abs(hits[0].s - want[0].s) < 1e-9 && near(ruled.evaluate(hits[0].uv), o.add(d.scale(hits[0].s))), `ray hits: ${hits.length}`);
 });

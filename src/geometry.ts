@@ -870,15 +870,25 @@ export class parallelogram3d extends surface<float3> {
 //-----------------------------------------------------------------------------
 export type bezier<T extends groupOps<T>> = bezier2<T> | bezier3<T>;
 
+/** A row for a bezier patch: a curve that is a vector space, its evaluate linear in its data, so a bezier over rows is a surface,
+ *  and held in the convex hull of its control points, so the patch is held in the hull of all its rows' */
+export interface patchRow<R, T> extends groupOps<R> {
+	evaluate(t: number): T;
+	tangent(t: number): T;
+	slice(t0: number, t1: number): R;
+	control: T[];
+}
+
 /** Where on a 2D patch p is, or undefined if it is not on it */
-export function bezierPatchFind(patch: bezier<bezier<float2>>, p: float2): float2 | undefined {
+export function bezierPatchFind<R extends patchRow<R, float2>>(patch: bezier<R>, p: float2): float2 | undefined {
 	const	b	= new bezierPatch(patch), t = b.closestParam(p), e = 1e-6;
 	return t.x >= -e && t.y >= -e && t.x <= 1 + e && t.y <= 1 + e && b.evaluate(t).sub(p).len() < 1e-3 * (1 + p.len()) ? t : undefined;
 }
 
-/** A tensor-product patch over the unit square: a bezier in v whose control points are beziers in u */
-export class bezierPatch<T extends vops<T>> extends surface<T> {
-	constructor(public rows: bezier<bezier<T>>) { super(); }
+/** A tensor-product patch over the unit square: a bezier in v whose control points are curves in u, all of one type */
+export class bezierPatch<T extends vops<T>, R extends patchRow<R, T>> extends surface<T> {
+	// the rows named as patchRow<R, T> too, which gives a new patch its T from its rows
+	constructor(public rows: bezier<R & patchRow<R, T>>) { super(); }
 	evaluate(uv: float2)	{ return this.rows.evaluate(uv.y).evaluate(uv.x); }
 	du(uv: float2)			{ return this.rows.evaluate(uv.y).tangent(uv.x); }
 	dv(uv: float2)			{ return this.rows.tangent(uv.y).evaluate(uv.x); }
@@ -886,10 +896,10 @@ export class bezierPatch<T extends vops<T>> extends surface<T> {
 	// the curve across it at v, and down it at u
 	isoU(v: number)			{ return this.rows.evaluate(v); }
 	isoV(u: number)			{ return this.rows.map(row => row.evaluate(u)); }
-	map<U extends vops<U>>(f: (c: T) => U) { return new bezierPatch(this.rows.map(row => row.map(f))); }
-	transform(this: bezierPatch<float3>, m: float3x4)	{ return this.map(c => m.mulPos(c)); }
+	map<U extends vops<U>, S extends bezier<T> & patchRow<S, T>>(this: bezierPatch<T, S>, f: (c: T) => U)	{ return new bezierPatch(this.rows.map(row => row.map(f))); }
+	transform<S extends bezier<float3> & patchRow<S, float3>>(this: bezierPatch<float3, S>, m: float3x4)		{ return this.map(c => m.mulPos(c)); }
 	/** The part of it over r, as a patch over the unit square; it lies in the hull of its control points */
-	slice(r: float2.extent) { return new bezierPatch(this.rows.slice(r.min.y, r.max.y).map(row => row.slice(r.min.x, r.max.x))); }
+	slice(r: float2.extent) { return new bezierPatch<T, R>(this.rows.slice(r.min.y, r.max.y).map(row => row.slice(r.min.x, r.max.x))); }
 
 	/** The parameters nearest p: from the nearest of a 9 x 9 grid, refined by nearestParam; they may be off the square */
 	closestParam(p: T): float2 {
@@ -901,26 +911,28 @@ export class bezierPatch<T extends vops<T>> extends surface<T> {
 	// lie in the pieces whose control hull holds the origin. Those are split down until small, then solved by Newton
 	rayHits(o: T, d: T): RayHit[] {
 		const	e1		= d.perp(), e2 = normalise(d.cross(e1));
-		const	g		= this.map(c => float2(e1.dot(c.sub(o)), e2.dot(c.sub(o))));
-		const	scale	= float2.extent.from(g.control).size().len();
+		const	flat	= (c: T) => float2(e1.dot(c), e2.dot(c));
+		const	g		= (uv: float2) => flat(this.evaluate(uv).sub(o));
+		const	hull	= (s: bezierPatch<T, R>) => float2.extent.from(s.control.map(c => flat(c.sub(o))));
+		const	scale	= hull(this).size().len();
 		const	unit	= new float2.extent(float2(0, 0), float2(1, 1)), origin = float2(0, 0), slack = float2(1e-12, 1e-12).scale(scale);
 		// a ray just past an edge still crosses an edge cell's hull, and Newton finds where it meets the patch continued
 		const	onto	= unit.grow(float2(1e-9, 1e-9));
 		const	out: RayHit[] = [];
 		const	solve	= (uv: float2) => {
-			for (let i = 0; i < 16 && g.evaluate(uv).len() > 1e-14 * scale; i++) {
-				const	r	= g.evaluate(uv), gu = g.du(uv), gv = g.dv(uv), det = gu.cross(gv);
+			for (let i = 0; i < 16 && g(uv).len() > 1e-14 * scale; i++) {
+				const	r	= g(uv), gu = flat(this.du(uv)), gv = flat(this.dv(uv)), det = gu.cross(gv);
 				if (!det)
 					break;
 				uv = uv.sub(float2(r.cross(gv), gu.cross(r)).scale(1 / det));
 			}
 			const	s	= d.dot(this.evaluate(uv).sub(o)) / d.lensq();
-			if (s > 0 && g.evaluate(uv).len() <= 1e-9 * scale && onto.contains(uv) && !out.some(h => h.uv.sub(uv).len() < 1e-6))
+			if (s > 0 && g(uv).len() <= 1e-9 * scale && onto.contains(uv) && !out.some(h => h.uv.sub(uv).len() < 1e-6))
 				out.push({s, uv});
 		};
 		const	recurse	= (r: float2.extent) => {
 			// with slack, since a hit on a cell's edge (the patch's edge) puts the origin on the hull's, where rounding drops it
-			if (!float2.extent.from(g.slice(r).control).grow(slack).contains(origin))
+			if (!hull(this.slice(r)).grow(slack).contains(origin))
 				return;
 			const	size	= r.size();
 			if (Math.max(size.x, size.y) < 1e-3) {

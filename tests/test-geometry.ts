@@ -144,6 +144,14 @@ test('parallelogram3d: nearest points, ray hits, slices and images, under a shea
 	assert(!flat.rayHits(flat.evaluate(float2(0.5, 0.5)).add(unit), flat.frame.x).length, 'a ray along it misses');
 });
 
+test('extents meet within a tolerance, and includes keeps the far edges contains leaves out', () => {
+	const a = new float2.extent(float2(0, 0), float2(1, 1)), b = new float2.extent(float2(1.1, 0), float2(2, 1));
+	assert(!a.overlaps(b) && a.overlaps(b, 0.1) && !a.overlaps(b, 0.09), 'two squares 0.1 apart');
+	const c = new float3.extent(float3(0, 0, 0), float3(1, 1, 1)), d = new float3.extent(float3(0, 0, 1.2), float3(1, 1, 2));
+	assert(!c.overlaps(d) && c.overlaps(d, 0.2) && !c.overlaps(d, 0.19), 'two cubes 0.2 apart');
+	assert(a.includes(float2(1, 1)) && !a.contains(float2(1, 1)) && a.includes(float2(0, 0.5)) && !a.includes(float2(1.01, 0.5)), 'a far corner');
+});
+
 test('bezierPatch rayHits finds where a ray meets it, and nowhere past its edges', () => {
 	const h = [0, 0.6, 0.6, 0], hill = even.map(c => {
 		const i = c.x / 10, j = c.y / 20;

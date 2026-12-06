@@ -760,8 +760,9 @@ class extent2 extends extentV<float2> {
 	override create(min: float2, max: float2): this {
 		return new extent2(min, max) as this;
 	}
-	overlaps(b: extentV<float2>) {
-		return this.min.x <= b.max.x && this.max.x >= b.min.x && this.min.y <= b.max.y && this.max.y >= b.min.y;
+	// within tol of each other
+	overlaps(b: extentV<float2>, tol = 0) {
+		return this.min.x <= b.max.x + tol && this.max.x >= b.min.x - tol && this.min.y <= b.max.y + tol && this.max.y >= b.min.y - tol;
 	}
 	encompasses(b: extent2) {
 		return this.min.x <= b.min.x && this.max.x >= b.max.x && this.min.y <= b.min.y && this.max.y >= b.max.y;
@@ -769,6 +770,10 @@ class extent2 extends extentV<float2> {
 	// (the far edges are not in it, so that the pixels of a box, or boxes side by side, have each point in one)
 	contains(b: float2) {
 		return this.min.x <= b.x && b.x < this.max.x && this.min.y <= b.y && b.y < this.max.y;
+	}
+	// with its far edges, which contains leaves out
+	includes(b: float2) {
+		return this.min.x <= b.x && b.x <= this.max.x && this.min.y <= b.y && b.y <= this.max.y;
 	}
 	// the corners, going round: top left, top right, bottom right, bottom left (y down)
 	corners() {
@@ -970,6 +975,11 @@ export const float3 = Object.assign(
 			max = float3(-Infinity, -Infinity, -Infinity),
 		) {
 			super(min, max);
+		}
+		// within tol of each other
+		overlaps(b: extentV<float3>, tol = 0) {
+			return this.min.x <= b.max.x + tol && this.max.x >= b.min.x - tol && this.min.y <= b.max.y + tol && this.max.y >= b.min.y - tol
+				&& this.min.z <= b.max.z + tol && this.max.z >= b.min.z - tol;
 		}
 	}
 });

@@ -2,7 +2,7 @@ import type {groupOps} from './core.js'
 import {vops, float2, float2x3, normalise, approx_equal, mid, lerp} from './vector.js';
 import { type coeffOps, Polynomial, refine_roots, legendreTable} from './polynomial.js';
 
-const inUnit		= (uv: float2) => uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1;
+const unitSquare	= new float2.extent(float2(0, 0), float2(1, 1));
 const TAU			= 2 * Math.PI;
 
 function NewtonRaphson(F: (t: number) => number, F_prime: (t: number) => number, t: number, maxIter = 20, tol = 1e-6) {
@@ -840,15 +840,19 @@ export abstract class surface<T extends groupOps<T>> implements surfaceI<T> {
 	distanceToPoint(this: surface<vector<T>>, p: vector<T>): number	{ return Math.sqrt(this.distanceSq(p)); }
 }
 
+/** The step in (u, v) whose image su δu + sv δv is nearest r, damped by damp on the diagonal */
+export function tangentStep<V extends vops<V>>(su: V, sv: V, r: V, damp = 0): float2 {
+	const	a = su.lensq() + damp, b = su.dot(sv), c = sv.lensq() + damp, det = a * c - b * b, ur = su.dot(r), vr = sv.dot(r);
+	return float2((c * ur - b * vr) / det, (a * vr - b * ur) / det);
+}
+
 /** The parameters of s nearest p, from uv: Gauss-Newton on the distance, each step halved until it brings the point nearer (a full
  *  step overshoots where p is far off a curved surface), and damped so that a parameter s does not depend on (at a pole) stays put */
 export function nearestParam<V extends vops<V>>(s: Pick<surfaceI<V>, 'evaluate' | 'du' | 'dv'>, p: V, uv: float2): float2 {
 	const	off	= (q: float2) => s.evaluate(q).sub(p).lensq();
 	let		d	= off(uv);
 	for (let i = 0; i < 32 && d > 0; i++) {
-		const	r		= p.sub(s.evaluate(uv)), su = s.du(uv), sv = s.dv(uv);
-		const	damp	= 1e-14 * (su.lensq() + sv.lensq()), a = su.lensq() + damp, b = su.dot(sv), c = sv.lensq() + damp, det = a * c - b * b;
-		const	step	= float2((c * su.dot(r) - b * sv.dot(r)) / det, (a * sv.dot(r) - b * su.dot(r)) / det);
+		const	su		= s.du(uv), sv = s.dv(uv), step = tangentStep(su, sv, p.sub(s.evaluate(uv)), 1e-14 * (su.lensq() + sv.lensq()));
 		let		f		= 1;
 		while (f > 1e-9 && !(off(uv.add(step.scale(f))) < d))
 			f /= 2;
@@ -885,7 +889,7 @@ export class parallelogram3d extends surface<float3> {
 	// a ray along the plane has s infinite or NaN, and no uv in the square
 	rayHits(o: float3, d: float3): RayHit[] {
 		const	uo = this.iframe.mulPos(o), ud = this.iframe.mulDir(d), s = -uo.z / ud.z, uv = float2(uo.x + s * ud.x, uo.y + s * ud.y);
-		return s > 0 && inUnit(uv) ? [{s, uv}] : [];
+		return s > 0 && unitSquare.includes(uv) ? [{s, uv}] : [];
 	}
 }
 
@@ -1070,6 +1074,6 @@ export class affine3d extends surface<float3> {
 		const	uo	= this.iframe.mulPos(o), ud = this.iframe.mulDir(d);
 		return this.shape.roots(uo, ud).filter(s => s > 0)
 			.map(s => ({s, uv: this.uv(this.shape.param(uo.add(ud.scale(s)), this.span.min.x))}))
-			.filter(h => inUnit(h.uv));
+			.filter(h => unitSquare.includes(h.uv));
 	}
 }

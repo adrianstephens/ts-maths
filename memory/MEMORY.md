@@ -1,3 +1,4 @@
 - [bitmaps matrix migration](bitmaps-matrix-migration.md) — bitmaps now uses vector.ts; what maths gained for it
 - [vector perf in V8](vector-perf-v8.md) — construction/allocation traps that made float3 16x slower
 - [consumers in vscode-extensions](consumers-in-vscode-extensions.md) — search ALL extensions (modules, bitmaps, …) before removing an export
+- [bezier variance is fragile](bezier-variance-fragile.md) — nested beziers type-check by tsc check order only; TS2345 at test-geometry:57 means this

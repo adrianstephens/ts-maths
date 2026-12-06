@@ -649,10 +649,10 @@ export class extentV<C extends vops<C>> {
 		return this.min.min(b.min).eq(this.min) && this.max.max(b.max).eq(this.max);
 	}
 	overlaps(b: extentV<C>) {
-		return this.min.max(b.min).eq(this.min) && this.max.min(b.max).eq(this.max);
+		return this.min.min(b.max).eq(this.min) && this.max.max(b.min).eq(this.max);
 	}
 	contains(p: C) {
-		return this.min.max(p).eq(this.min) && this.max.min(p).eq(this.max);
+		return this.min.min(p).eq(this.min) && this.max.max(p).eq(this.max);
 	}
 	clamp(p: C) {
 		return p.min(this.max).max(this.min);

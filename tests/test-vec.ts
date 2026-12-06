@@ -141,6 +141,9 @@ test('extent2 and extent3 basic operations', () => {
 	assert(!e2.contains(float2(3,3)), 'extent2 should not contain outside point');
 	const e3 = new float3.extent(float3(0,0,0), float3(1,1,1));
 	expect(e3.centre()).toEqual(mid(float3(0,0,0), float3(1,1,1)));
+	assert(e3.contains(float3(0.5,0.2,1)) && !e3.contains(float3(0.5,1.5,0.5)) && !e3.contains(float3(-0.1,0,0)), 'extent3 contains what is in it, edges included');
+	const box = (x0: number, x1: number) => new float3.extent(float3(x0,0,0), float3(x1,1,1));
+	assert(e3.overlaps(box(0.5,3)) && e3.overlaps(box(-1,0)) && !e3.overlaps(box(1.5,3)) && e3.overlaps(box(0.2,0.4)), 'extent3 overlaps what shares a point with it');
 });
 
 

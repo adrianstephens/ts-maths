@@ -1,3 +1,2 @@
 - [bitmaps matrix migration](bitmaps-matrix-migration.md) — bitmaps now uses vector.ts; what maths gained for it
 - [vector perf in V8](vector-perf-v8.md) — construction/allocation traps that made float3 16x slower
-- [Delaunay](delaunay.md) — delaunay.ts sweep-hull with exact orientations on a 2^22 grid; written for glyphStrokes; test, speed

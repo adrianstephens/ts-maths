@@ -1,6 +1,6 @@
 import { assert, test } from './test';
-import { float2, float3 } from '../dist/vector';
-import { bezier2, bezier3, bezierPatch, bezierPatchFind, bezier2Flatten, bezier3Flatten, bezierClosest, polygon, reduce_spline } from '../dist/geometry';
+import { float2, float3, float2x3 } from '../dist/vector';
+import { bezier2, bezier3, bezierPatch, bezierPatchFind, bezierClosest, polygon, reduce_spline, circle, ellipse, ellipseArc, type shape } from '../dist/geometry';
 
 const cubics = [
 	new bezier3(float2(297, 511), float2(234, 511), float2(151, 462), float2(151, 364)),	// quarter arc
@@ -9,12 +9,6 @@ const cubics = [
 	new bezier3(float2(-737, 462), float2(-737, 610), float2(-647, 469), float2(-774, 469)),	// loop
 	new bezier3(float2(0, 0), float2(10, 0), float2(90, 0), float2(100, 0)),			// straight
 ];
-
-const samples = (f: (t: number) => float2, n: number) => Array.from({length: n + 1}, (_, i) => f(i / n));
-function distance(c: bezier3<float2>, quads: bezier2<float2>[]) {
-	const cp = samples(t => c.evaluate(t), 20000);
-	return Math.sqrt(Math.max(...quads.flatMap(q => samples(t => q.evaluate(t), 32)).map(p => Math.min(...cp.map(x => x.sub(p).lensq())))));
-}
 
 test('bezier3.spline matches evaluate', () => {
 	for (const c of cubics) {
@@ -51,22 +45,17 @@ test('bezierClosest finds the nearest point of a quadratic or a cubic', () => {
 		}
 });
 
-test('bezier flatten stays within tolerance and keeps endpoints', () => {
-	const tol = 0.1;
-	const dev = (pts: float2[], f: (t: number) => float2) => Math.max(...samples(f, 2000).map(p => Math.sqrt(Math.min(...pts.slice(1).map((b, i) => {
-		const a = pts[i], d = b.sub(a), l = d.lensq(), t = l ? Math.max(0, Math.min(1, p.sub(a).dot(d) / l)) : 0;
-		return a.add(d.scale(t)).sub(p).lensq();
-	})))));
-	const q = new bezier2(float2(0, 0), float2(50, 100), float2(100, 0));
-	const qp = [q.c0]; bezier2Flatten(qp, q, tol);
-	assert(qp.length > 3 && qp[0] === q.c0 && qp[qp.length - 1] === q.c2 && dev(qp, t => q.evaluate(t)) <= tol);
-	for (const c of cubics) {
-		const p = [c.c0]; bezier3Flatten(p, c, tol);
-		assert(p[0] === c.c0 && p[p.length - 1] === c.c3 && dev(p, t => c.evaluate(t)) <= tol);
+test('beziers are shapes: closestParam finds the nearest point in 3D, on the curve or off it', () => {
+	const shapes: shape<float3>[] = [
+		new bezier2(float3(0, 0, 0), float3(50, 100, 20), float3(100, 0, -30)),
+		new bezier3(float3(0, 0, 0), float3(30, 80, 10), float3(70, -40, 50), float3(100, 0, 0)),
+	];
+	for (const b of shapes) {
+		for (const t of [0.1, 0.4, 0.75])
+			assert(b.evaluate(b.closestParam(b.evaluate(t))).sub(b.evaluate(t)).len() < 1e-4);
+		const p = float3(40, 70, -20), d = b.evaluate(b.closestParam(p)).sub(p).len();
+		assert(Array.from({length: 1001}, (_, i) => b.evaluate(i / 1000).sub(p).len()).every(s => s >= d - 1e-9));
 	}
-	const closed = new bezier3(float2(0, 0), float2(100, 100), float2(-100, 100), float2(0, 0));
-	const cp = [closed.c0]; bezier3Flatten(cp, closed, tol);
-	assert(cp.length > 4);
 });
 
 // a bicubic patch from its 16 control points, row by row from v = 0
@@ -93,6 +82,48 @@ test('bezierPatch slices and maps, and finds the parameters of its points', () =
 		assert(bent.closestParam(bent.evaluate(q)).sub(q).len() < 1e-9 && lifted.closestParam(lifted.evaluate(q)).sub(q).len() < 1e-9);
 	assert(bezierPatchFind(bent.rows, bent.evaluate(float2(0.55, 0.35)))!.sub(float2(0.55, 0.35)).len() < 1e-9);
 	assert(bezierPatchFind(bent.rows, float2(500, 500)) === undefined);
+});
+
+// a ray just past an edge crosses an edge cell's hull, and one through the edge puts the origin on the hull's edge
+// a map that shears and mirrors, under which nearest points do not carry across
+const sheared	= float2x3(float2(2, 0.5), float2(0.7, -1.2), float2(3, -1));
+const probes	= [float2(0, 0), float2(5, 4), float2(-3, 2), float2(8, -6), float2(2.5, -0.5)];
+// whether t is the nearest point of s to p, against samples of the whole of it
+const nearest	= (s: shape<float2>, p: float2, t: number) => Array.from({length: 4001}, (_, i) => s.evaluate(i / 4000).sub(p).len()).every(d => d >= s.evaluate(t).sub(p).len() - 1e-9);
+
+test('an affine image of a circle, an ellipse or an arc of one is an arc on its ellipse\'s own axes', () => {
+	for (const s of [new circle(float2(1, 2), 3), new ellipse(float2(-1, 0), float2(4, 1.5)), new ellipse(float2(-1, 0), float2(4, 1.5)).slice(0.1, 0.45)]) {
+		const image = s.transform(sheared);
+		assert(image instanceof ellipseArc, `${s.constructor.name} maps to an ellipseArc`);
+		const {x, y} = (image as ellipseArc).frame;
+		assert(Math.abs(x.dot(y)) < 1e-12 * x.len() * y.len(), `its axes are perpendicular: ${x.dot(y)}`);
+		for (let k = 0; k <= 16; k++)
+			assert(image.evaluate(k / 16).sub(sheared.mulPos(s.evaluate(k / 16))).len() < 1e-9, `${s.constructor.name} at ${k / 16} maps to the image's point there`);
+		for (const p of probes)
+			assert(nearest(image, p, image.closestParam(p)), `${s.constructor.name}'s image finds the nearest point to ${p}`);
+	}
+});
+
+test('an affine image of a bezier finds its nearest points, which the bezier\'s own carried across are not', () => {
+	const b = new bezier3(float2(0, 0), float2(1, 3), float2(3, -2), float2(4, 1)), image = b.transform(sheared);
+	for (const p of probes)
+		assert(nearest(image, p, image.closestParam(p)), `nearest to ${p}`);
+	assert(probes.some(p => !nearest(image, p, b.closestParam(sheared.inverse().mulPos(p)))), 'the bezier\'s own nearest points would be wrong');
+});
+
+test('bezierPatch rayHits finds where a ray meets it, and nowhere past its edges', () => {
+	const h = [0, 0.6, 0.6, 0], hill = even.map(c => {
+		const i = c.x / 10, j = c.y / 20;
+		return float3(i / 3, j / 3, 3 * h[i] * h[j] + 0.3 * Math.sin(i + 2 * j));
+	});
+	for (let k = 0; k < 200; k++) {
+		const t = (k + 0.5) / 200, edge = [float2(t, 0), float2(t, 1), float2(0, t), float2(1, t)][k % 4], past = edge.add(edge.sub(float2(0.5, 0.5)).scale(4e-4));
+		for (const q of [float2(t, (k * 0.37) % 1), edge, past]) {
+			const d = float3(Math.sin(k), Math.cos(2 * k), -1), hits = hill.rayHits(hill.evaluate(q).sub(d.scale(10)), d);
+			assert(q === past || hits.some(h => h.uv.sub(q).len() < 1e-6), `a ray through ${q} hits there`);
+			assert(hits.every(h => h.uv.x >= -1e-9 && h.uv.x <= 1 + 1e-9 && h.uv.y >= -1e-9 && h.uv.y <= 1 + 1e-9), `a ray through ${q} hits only the patch: ${hits.map(h => h.uv)}`);
+		}
+	}
 });
 
 test('beziers nest: a cubic of quadratics evaluates as a tensor product', () => {

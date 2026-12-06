@@ -133,6 +133,7 @@ export interface vops<C extends vops<C, S>, S = any> extends arithmeticOps<C, S>
 	selfSub(b: C): 		void;
 	clamp(min: C, max: C):	C;
 	cross(b: C): 		crossResult<C, S>;
+	extent():			extentV<C>;		// just this point, as its own kind of extent
 }
 
 type scalarOf<C> = C extends vops<any, infer S> ? S : number;
@@ -191,6 +192,7 @@ abstract class vecBase<E extends string> implements vops<vector<E>, number> {
 	selfAdd(b: vector<E>) 	{ const v = this.asVec(); for (const k of this.keys()) v[k] += b[k]; }
 	selfSub(b: vector<E>) 	{ const v = this.asVec(); for (const k of this.keys()) v[k] -= b[k]; }
 	clamp(min: vector<E>, max: vector<E>) 	{ return this.max(min).min(max); }
+	extent()				{ return new extentV(this as vector<E>, this as vector<E>); }
 	cross(b: vector<E>): crossResult<vector<E>, number> {
 		switch (this.keys().length) {
 			case 2:	return _cross2(this._values, b._values) as crossResult<vector<E>, number>;
@@ -284,6 +286,7 @@ export class vecImpT<T extends vscalar<T>, E extends string> implements vops<vec
 	selfSub(b: vector<E, T>) { const v = this.asVec(); for (const k of this.keys()) v[k] = v[k].sub(b[k]); }
 
 	clamp(min: vector<E, T>, max: vector<E, T>) 	{ return this.max(min).min(max); }
+	extent()				{ return new extentV(this as vector<E, T>, this as vector<E, T>); }
 
 	cross(b: vector<E, T>): crossResult<vector<E, T>, T> {
 		switch (this.keys().length) {
@@ -360,6 +363,7 @@ export class floatN extends Array<number> implements vops<floatN, number> {
 	selfAdd(b: floatN) 		{ for (const i in this) this[i] += b[i]; }
 	selfSub(b: floatN) 		{ for (const i in this) this[i] -= b[i]; }
 	clamp(min: floatN, max: floatN) 	{ return this.max(min).min(max); }
+	extent()				{ return new extentV<floatN>(this, this); }
 	cross(b: floatN): number {
 		if (this.length !== 2 || b.length !== 2)
 			throw new Error('cross product needs 2D vectors');
@@ -589,7 +593,12 @@ export function mulExt<C extends vops<C>, R extends string>(a: matOps<C, R>, v: 
 // general vector extent
 //-----------------------------------------------------------------------------
 
-class extentV<C extends vops<C>> {
+export class extentV<C extends vops<C>> {
+//	static fromCentreHalf<C extends vops<C>>(centre: C, half: C)		{ return new extentV<C>(centre.sub(half), centre.add(half)); }
+//	static fromCentreExtent<C extends vops<C>>(centre: C, size: C)	{ return extentV.fromCentreHalf(centre, size.scale(0.5)); }
+//	static fromSize<C extends vops<C>>(origin: C, size: C) 			{ return new extentV<C>(origin, origin.add(size)); }
+//	static from<C extends vops<C>, U extends Iterable<C>>(items: U)		{ return (new extentV<C>).addFrom(items); }
+
 	constructor(public min: C, public max: C) {
 	}
 	create(min: C, max: C): this {
@@ -648,11 +657,19 @@ class extentV<C extends vops<C>> {
 	clamp(p: C) {
 		return p.min(this.max).max(this.min);
 	}
-	addFrom<U extends Iterable<C>>(items: U) {
+	addFrom(items: Iterable<C>) {
 		for (const i of items)
 			this.add(i);
 		return this;
 	}
+}
+
+export type extentOf<C> = C extends {extent(): infer X} ? X : never;
+
+export function extent<C extends vops<C>>(items: Iterable<C>): extentOf<C> {
+	const [first] = items;
+	// while C is generic TS cannot see that C's extent() gives extentOf<C>
+	return first.extent().addFrom(items) as extentOf<C>;
 }
 
 //-----------------------------------------------------------------------------
@@ -699,12 +716,14 @@ export function safeNormalise<C extends vops<C>>(a: C): C | undefined {
 export interface float2 extends vec<number, E2>, swiz2<float2, E2>, vops<float2> {
 	cross(b: float2): number;
 	atan2(): number;
+	extent(): float2.extent;
 }
 
 class _float2 extends vecClass<float2>() {
 	constructor(x: number, y: number)	{ super(); this.x = x; this.y = y; }
 	create(x: number, y: number) 		{ return new _float2(x, y); }
 	get _values()						{ return [this.x, this.y]; }
+	extent()							{ return new extent2(this, this); }
 	dup() 				{ return new _float2(this.x, this.y); }
 	neg() 				{ return new _float2(-this.x, -this.y); }
 	abs() 				{ return new _float2(Math.abs(this.x), Math.abs(this.y)); }
@@ -725,16 +744,10 @@ class _float2 extends vecClass<float2>() {
 }
 
 class extent2 extends extentV<float2> {
-	static fromCentreExtent(centre: float2, size: float2) {
-		const half = size.scale(0.5);
-		return new extent2(centre.sub(half), centre.add(half));
-	}
-	static fromSize(origin: float2, size: float2) {
-		return new extent2(origin, origin.add(size));
-	}
-	static from<U extends Iterable<float2>>(items: U) {
-		return (new extent2).addFrom(items);
-	}
+	static fromCentreHalf(centre: float2, half: float2)		{ return new extent2(centre.sub(half), centre.add(half)); }
+	static fromCentreExtent(centre: float2, size: float2)	{ return extent2.fromCentreHalf(centre, size.scale(0.5)); }
+	static fromSize(origin: float2, size: float2) 			{ return new extent2(origin, origin.add(size)); }
+	static from<U extends Iterable<float2>>(items: U)		{ return (new extent2).addFrom(items); }
 
 	constructor(
 		min = float2(Infinity, Infinity),
@@ -759,7 +772,7 @@ class extent2 extends extentV<float2> {
 	}
 	// the corners, going round: top left, top right, bottom right, bottom left (y down)
 	corners() {
-		return [this.min.dup(), float2(this.max.x, this.min.y), this.max.dup(), float2(this.min.x, this.max.y)];
+		return [this.min, float2(this.max.x, this.min.y), this.max, float2(this.min.x, this.max.y)];
 	}
 }
 
@@ -831,6 +844,7 @@ export type float2x3 = mat<float2, E3> & {
 	mulPos(v: vec<number, E2>): float2;
 	mulDir(v: vec<number, E2>): float2;
 	mulAffine(this: float2x3, b: float2x3|float2x2): float2x3;
+	transformExtent(e: float2.extent): float2.extent;
 };
 
 class _float2x3 extends matClass<float2, E3>() {
@@ -844,6 +858,11 @@ class _float2x3 extends matClass<float2, E3>() {
 		const i = float2x2(this.x, this.y).inverse();
 		return this.create(i.x, i.y, i.mul(this.z).neg());
 	}
+	// the box round the image of a box: its centre's image, each half-width spread by the absolute entries of the map
+	transformExtent(e: float2.extent): float2.extent {
+		const c = this.mulPos(e.centre()), h = e.size().scale(0.5);
+		return float2.extent.fromCentreHalf(c, this.x.abs().scale(h.x).add(this.y.abs().scale(h.y)));
+	}
 }
 export const float2x3 = Object.assign(
 	function(x: float2, y: float2, z: float2): float2x3 {
@@ -852,13 +871,9 @@ export const float2x3 = Object.assign(
 	// statics
 	identity() { return float2x3(float2(1,0), float2(0,1), float2(0,0)); },
 	toBox(r: float2.extent): float2x3 {
-		const {x: w, y: h} = r.size();
-		return float2x3(float2(w, 0), float2(0, h), r.min);
+		const e = r.size();
+		return float2x3(float2(e.x, 0), float2(0, e.y), r.min);
 	},
-	//fromBox(r: float2.extent): float2x3 {
-	//	const {x: w, y: h} = r.size();
-	//	return float2x3(float2(1 / w, 0), float2(0, 1 / h), float2(-r.min.x / w, -r.min.y / h));
-	//},
 });
 float2x3.prototype = _float2x3.prototype;
 
@@ -877,12 +892,14 @@ function mulAffine2x3(a: float2x3, b: float2x3|float2x2): float2x3 {
 export interface float3 extends vec<number, E3>, swiz3<float3, float2, E3>, vops<float3> {
 	cross(b: float3): float3;
 	perpUnit(): float3;
+	extent(): float3.extent;
 }
 
 class _float3 extends vecClass<float3>() {
 	constructor(x: number, y: number, z: number)	{ super(); this.x = x; this.y = y; this.z = z; }
 	create(x: number, y: number, z: number) 		{ return new _float3(x, y, z); }
 	get _values()									{ return [this.x, this.y, this.z]; }
+	extent(): float3.extent							{ return new float3.extent(this, this); }
 	dup() 				{ return new _float3(this.x, this.y, this.z); }
 	neg() 				{ return new _float3(-this.x, -this.y, -this.z); }
 	abs() 				{ return new _float3(Math.abs(this.x), Math.abs(this.y), Math.abs(this.z)); }
@@ -944,12 +961,10 @@ export const float3 = Object.assign(
 		return float3x3(float3(1, 0, 0).sub(n.scale(2 * n.x)), float3(0, 1, 0).sub(n.scale(2 * n.y)), float3(0, 0, 1).sub(n.scale(2 * n.z)));
 	},
 	extent: class C extends extentV<float3> {
-		static fromSize(origin: float3, size: float3) {
-			return new C(origin, origin.add(size));
-		}
-		static from<U extends Iterable<float3>>(items: U) {
-			return (new C).addFrom(items);
-		}
+		static fromCentreHalf(centre: float3, half: float3)		{ return new C(centre.sub(half), centre.add(half)); }
+		static fromCentreExtent(centre: float3, size: float3)	{ return C.fromCentreHalf(centre, size.scale(0.5)); }
+		static fromSize(origin: float3, size: float3)			{ return new C(origin, origin.add(size)); }
+		static from<U extends Iterable<float3>>(items: U)		{ return (new C).addFrom(items); }
 		constructor(
 			min = float3(Infinity, Infinity, Infinity),
 			max = float3(-Infinity, -Infinity, -Infinity),
@@ -1020,10 +1035,6 @@ export const float3x3 = Object.assign(
 	from2D(m: float2x2|float2x3) {
 		return float3x3(float3(m.x.x, m.x.y, 0), float3(m.y.x, m.y.y, 0), 'z' in m ? float3(m.z.x, m.z.y, 1) : float3(0, 0, 1));
 	},
-	//toBox(r: float2.extent): float3x3 {
-	//	const {x: w, y: h} = r.size();
-	//	return float3x3(float3(1 / w, 0, 0), float3(0, 1 / h, 0), float3(-r.min.x / w, -r.min.y / h, 1));
-	//},
 	// the homography which takes the corners of an extent (top left, top right, bottom right, bottom left) to those of a quadrilateral
 	toQuad(q: float2[]): float3x3 {
 		// the unit square to the quadrilateral (Heckbert)
@@ -1114,8 +1125,7 @@ class _float3x4 extends matClass<float3, E4>() {
 	// the box round the image of a box: its centre's image, each half-width spread by the absolute entries of the map
 	transformExtent(e: float3.extent): float3.extent {
 		const c = this.mulPos(e.centre()), h = e.size().scale(0.5);
-		const half = this.x.abs().scale(h.x).add(this.y.abs().scale(h.y)).add(this.z.abs().scale(h.z));
-		return new float3.extent(c.sub(half), c.add(half));
+		return float3.extent.fromCentreHalf(c, this.x.abs().scale(h.x).add(this.y.abs().scale(h.y)).add(this.z.abs().scale(h.z)));
 	}
 }
 export const float3x4 = Object.assign(
@@ -1123,8 +1133,10 @@ export const float3x4 = Object.assign(
 		return new _float3x4(x, y, z, w);
 	}, {
 	// statics
-	identity() {
-		return float3x4(float3(1,0,0), float3(0,1,0), float3(0,0,1), float3(0,0,0));
+	identity() { return float3x4(float3(1,0,0), float3(0,1,0), float3(0,0,1), float3(0,0,0)); },
+	toBox(r: float3.extent): float3x4 {
+		const e = r.size();
+		return float3x4(float3(e.x, 0, 0), float3(0, e.y, 0), float3(0, 0, e.z), r.min);
 	},
 });
 float3x4.prototype = _float3x4.prototype;
@@ -1144,12 +1156,15 @@ function mulAffine3x4(a: float3x4, b: float3x4|float3x3): float3x4 {
 // 4D
 //-----------------------------------------------------------------------------
 
-export interface float4 extends vec<number, E4>, swiz4<float4, float3, float2, E4>, vops<float4> {}
+export interface float4 extends vec<number, E4>, swiz4<float4, float3, float2, E4>, vops<float4> {
+	extent(): float4.extent;
+}
 
 class _float4 extends vecClass<float4>() {
 	constructor(x: number, y: number, z: number, w: number)	{ super(); this.x = x; this.y = y; this.z = z; this.w = w; }
 	create(x: number, y: number, z: number, w: number) 		{ return new _float4(x, y, z, w); }
 	get _values()											{ return [this.x, this.y, this.z, this.w]; }
+	extent(): float4.extent									{ return new float4.extent(this, this); }
 	dup() 				{ return new _float4(this.x, this.y, this.z, this.w); }
 	neg() 				{ return new _float4(-this.x, -this.y, -this.z, -this.w); }
 	abs() 				{ return new _float4(Math.abs(this.x), Math.abs(this.y), Math.abs(this.z), Math.abs(this.w)); }

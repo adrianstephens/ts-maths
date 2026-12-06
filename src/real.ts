@@ -74,6 +74,10 @@ class _extent {
 	clamp(p: number) {
 		return Math.min(Math.max(p, this.min), this.max);
 	}
+	mul(b: _extent) {
+		const	p = [this.min * b.min, this.min * b.max, this.max * b.min, this.max * b.max];
+		return new _extent(Math.min(...p), Math.max(...p));
+	}
 }
 
 export const real = Object.assign(

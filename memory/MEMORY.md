@@ -2,3 +2,5 @@
 - [vector perf in V8](vector-perf-v8.md) — construction/allocation traps that made float3 16x slower
 - [consumers in vscode-extensions](consumers-in-vscode-extensions.md) — search ALL extensions (modules, bitmaps, …) before removing an export
 - [shapes are invariant in T](bezier-variance-fragile.md) — never widen bezier3<A> to bezier3<B>; take the element type as a parameter, as bezierPatch does
+- [real roots with one huge root](real-roots-spread.md) — cubic/quartic closed forms lost small roots beside a huge one; polish + deflate fix (2026-12-09); h = 0 branch
+- [Bernstein roots in [0, 1]](bernstein-roots.md) — bernstein()/unitIntervalRoots(); Sturm realRoots hang fixed (2026-12-12), its open faults; planar uses Bernstein for folds/turns

@@ -6,6 +6,7 @@
 		"moduleResolution": "node16",
 		"strict": true,
 		"declaration": true,
+		"declarationMap": true,
 		"stripInternal": true,
 		"skipLibCheck": true,
 		"forceConsistentCasingInFileNames": true,

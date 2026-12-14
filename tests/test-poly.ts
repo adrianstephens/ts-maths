@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { sequence } from '../dist/core';
 import { expect, test, assert, verify, approxArray, makeApproxArray } from './test';
-import { Polynomial, PolynomialN, legendreTable } from '../dist/polynomial';
+import { Polynomial, PolynomialN, legendreTable, bernstein, unitIntervalRoots } from '../dist/polynomial';
 import {rational, rationalB} from '../dist/rational';
 import * as big from '../../big/dist/index';
 
@@ -51,6 +51,71 @@ test('a quadratic whose roots differ hugely in size has both to full precision',
 	for (const [k, want] of [[[1, 1e8, 1], [-1e8, -1e-8]], [[1, -1e8, 1], [1e-8, 1e8]], [[-2, 1, 1], [-2, 1]]] as [number[], number[]][]) {
 		const got = Polynomial(k).realRoots();
 		assert(got.length === 2 && got.every((r, i) => Math.abs(r - want[i]) <= 1e-15 * Math.abs(want[i])), `${k}: ${got}, want ${want}`);
+	}
+});
+
+test('a quartic whose top coefficients are tiny keeps its roots', () => {
+	// (t - 1/6)(t - 5/6) times 1 + 1e-5 t², roughly: made monic its coefficients are ~1e5, and the resolvent cubic's largest root ~1e-15
+	const k = [-0.6249997890625094, 4.499999437499696, -4.500009562493887, 0.00002024998801375584, -0.000010124993673227925];
+	const got = Polynomial(k).realRoots();
+	assert(got.length === 2 && got.every(r => Math.abs(Polynomial(k).evaluate(r)) < 1e-9) && Math.abs(got[0] - 1 / 6) < 1e-6 && Math.abs(got[1] - 5 / 6) < 1e-6, `${got}`);
+	// a real root ~3.5e5 beside one at 0.5 and a complex pair (the nearest point of an arc's quartic): Ferrari alone put it at 0.22
+	const k2 = [-0.749997834927433, 2.2500021650350677, -2.250006495161452, 1.5000086602340181, -0.0000043301263842836275];
+	const got2 = Polynomial(k2).realRoots();
+	assert(got2.length === 2 && Math.abs(got2[0] - 0.4999978349368) < 1e-9 && Math.abs(got2[1] / 346410.712282703 - 1) < 1e-12, `${got2}`);
+});
+
+test('a cubic with one root huge beside the others, or a double root, has them all', () => {
+	// the small roots come from dividing out the huge one, which the formula alone loses to cancellation; a double root is not a triple
+	const cases: [number[], number[]][] = [
+		[[-0.4166666666563076, 2.9999999999895604, -3.0000000006990106, 1.3944087472034516e-9], [1 / 6, 5 / 6, 2151449498.0910258]],
+		[[2, -3, 0, 1], [-2, 1]], [[-2, 5, -4, 1], [1, 2]], [[-1, 3, -3, 1], [1]],
+	];
+	for (const [k, want] of cases) {
+		const got = Polynomial(k).realRoots();
+		assert(got.length === want.length && got.every((r, i) => Math.abs(r - want[i]) <= 1e-7 * Math.max(1, Math.abs(want[i]))), `${k}: ${got}, want ${want}`);
+	}
+});
+
+test('Sturm isolation ends where halving cannot split a cluster, and keeps only real roots', () => {
+	// a planar fold polynomial: rounding in the Sturm sequence counted two roots between adjacent floats near 0.2859 (a complex pair
+	// within 1.6e-10 relatively of the axis), and halving spun forever; exactly, it has no roots in [0, 1]
+	const k = [1174668311507998500,-31407196076637086000,380911423218158530000,-2.763369931684133e+21,1.332070547019067e+22,-4.484186627024469e+22,1.0787444680413446e+23,-1.865821078934137e+23,2.301007378943191e+23,-1.9730525862560226e+23,1.1171757094715255e+23,-3.7539572378537485e+22,5.668082799341909e+21];
+	const got = Polynomial(k).realRoots().filter(t => t >= 0 && t <= 1);
+	assert(got.length === 0, `${got}`);
+});
+
+test('Bernstein coefficients bound a polynomial over [0, 1], and its roots there come from halving them', () => {
+	// a cubic's Bernstein coefficients are its bezier control values
+	const cubic = (p0: number, p1: number, p2: number, p3: number) => [p0, 3 * (p1 - p0), 3 * (p2 - 2 * p1 + p0), p3 - 3 * p2 + 3 * p1 - p0];
+	assert(bernstein(cubic(1, -2, 5, 3)).every((b, i) => Math.abs(b - [1, -2, 5, 3][i]) < 1e-14), `${bernstein(cubic(1, -2, 5, 3))}`);
+	const product = (rs: number[], lead = 1) => rs.reduce((p, r) => p.mul(Polynomial([-r, 1])), Polynomial([lead]));
+	const same = (got: number[], want: number[], tol: number, floor = 1) => got.length === want.length && got.every((r, i) => Math.abs(r - want[i]) <= tol * Math.max(Math.abs(want[i]), floor));
+	const cases: [number[], number[], number][] = [
+		[[0.1, 0.2, 0.7], [0.1, 0.2, 0.7], 1e-14],
+		[[-0.5, 0.3, 1.5], [0.3], 1e-14],
+		[[0, 0.5, 1], [0, 0.5, 1], 1e-14],						// at the ends and at the first halving
+		[[0.3, 0.3000001, 0.9], [0.3, 0.3000001, 0.9], 1e-9],	// close together: p' ~6e-8 there, so rounding moves them ~1e-9
+		[[1e-9, 0.6], [1e-9, 0.6], 1e-15],					// relative to each, below 1
+	];
+	for (const [rs, want, tol] of cases) {
+		const got = unitIntervalRoots(product(rs));
+		assert(same(got, want, tol, 1e-12), `roots ${rs}: ${got}`);
+	}
+	// a double root: rounding the coefficients by 1e-17 moves it by ~3e-9, maybe into two roots or none (here two, as realRoots has)
+	const double = unitIntervalRoots(product([0.25, 0.25, 0.8]));
+	assert(double.length >= 2 && double.every(r => Math.abs(r - 0.25) < 1e-8 || Math.abs(r - 0.8) < 1e-14) && Math.abs(double[double.length - 1] - 0.8) < 1e-14, `double: ${double}`);
+	// no roots in [0, 1], nor in the zero polynomial or a constant; a tiny leading coefficient (the root near 0.5 and one ~1e9 away)
+	assert(unitIntervalRoots(Polynomial([1, 0, 1])).length === 0 && unitIntervalRoots([0, 0]).length === 0 && unitIntervalRoots([3]).length === 0, 'none');
+	const tiny = unitIntervalRoots(product([0.5, 1e9], 1e-9));
+	assert(same(tiny, [0.5], 1e-15), `tiny lead: ${tiny}`);
+	// against realRoots, on random cubics' curvature-like polynomials of degree 12
+	let seed = 1;
+	const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+	for (let i = 0; i < 300; i++) {
+		const p = Polynomial(Array.from({length: 13}, () => rnd() * 2 - 1));
+		const want = p.realRoots().filter(t => t >= 0 && t <= 1), got = unitIntervalRoots(p);
+		assert(same(got, want, 1e-9), `${p.c}: ${got}, realRoots ${want}`);
 	}
 });
 

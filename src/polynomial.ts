@@ -1913,8 +1913,174 @@ export function refine_roots<T extends polyType>(P: Polynomial<T> | PolynomialN<
 }
 
 //-----------------------------------------------------------------------------
+//	Bernstein form on [0, 1]
+//-----------------------------------------------------------------------------
+
+/** The Bernstein coefficients on [0, 1] of p (or of power coefficients, lowest first): p(t) = Σ b_k C(n,k) tᵏ (1-t)ⁿ⁻ᵏ. Over [0, 1]
+ *  p lies between the least and greatest of them, and has at most as many roots in (0, 1) as they change sign (and an even number fewer) */
+export function bernstein(p: Polynomial<number> | number[]): number[] {
+	const	a	= Array.isArray(p) ? p : p.c, n = a.length - 1;
+	// b_k = Σ_{i≤k} C(k,i) / C(n,i) a_i
+	return a.map((_, k) => {
+		let	s = 0, ck = 1, cn = 1;
+		for (let i = 0; i <= k; i++) {
+			s	+= ck / cn * a[i];
+			ck	= ck * (k - i) / (i + 1);
+			cn	= cn * (n - i) / (i + 1);
+		}
+		return s;
+	});
+}
+
+/** The real roots of p in [0, 1], sorted. Its Bernstein coefficients are halved (de Casteljau) until each piece's change sign at most
+ *  once; a piece whose change once holds one root, found by Newton kept within it on the piece's own coefficients. A root of even
+ *  multiplicity, which no piece brackets, is where halving reaches 1e-15. A tiny leading coefficient needs no special care */
+export function unitIntervalRoots(p: Polynomial<number> | number[]): number[] {
+	const	a	= Array.isArray(p) ? p : p.c;
+	let		n	= a.length - 1;
+	while (n >= 0 && a[n] === 0)
+		n--;
+	if (n < 1)
+		return [];
+
+	const	roots: number[] = [];
+	const	add	= (t: number) => { if (!roots.length || t - roots[roots.length - 1] > 1e-15) roots.push(t); };
+	const	b	= bernstein(a.slice(0, n + 1));
+	if (b[0] === 0)
+		roots.push(0);
+	piece(b, 0, 1, 0);
+	if (b[n] === 0)
+		add(1);
+	return roots;
+
+	function changes(b: number[]) {
+		let	v = 0, s = 0;
+		for (const k of b) {
+			if (k) {
+				if (s && (k > 0) !== (s > 0))
+					v++;
+				s = k;
+			}
+		}
+		return v;
+	}
+
+	function piece(b: number[], t0: number, t1: number, depth: number) {
+		const	v	= changes(b);
+		if (v === 0)
+			return;
+		if (v === 1 && b[0] && b[n])
+			return add(solve(b, t0, t1));
+
+		const	tm	= (t0 + t1) / 2;
+		if (depth >= 50)
+			return add(tm);
+		// halved at ½: the left piece's coefficients are the first of each level, the right's the last
+		const	l = b.slice(), r = b.slice(), w = b.slice();
+		for (let j = 0; j <= n; j++) {
+			l[j]		= w[0];
+			r[n - j]	= w[n - j];
+			for (let i = 0; i < n - j; i++)
+				w[i] = (w[i] + w[i + 1]) / 2;
+		}
+		piece(l, t0, tm, depth + 1);
+		if (l[n] === 0)
+			add(tm);
+		piece(r, tm, t1, depth + 1);
+	}
+
+	// the one root in a piece whose ends differ in sign, in u over the piece, Newton falling back on halving where it leaves the bracket
+	function solve(b: number[], t0: number, t1: number) {
+		const	w = b.slice(), width = t1 - t0, rising = b[0] < 0;
+		let		lo = 0, hi = 1, u = 0.5;
+		for (let k = 0; k < 64; k++) {
+			for (let i = 0; i <= n; i++)
+				w[i] = b[i];
+			for (let j = n; j > 1; j--)
+				for (let i = 0; i < j; i++)
+					w[i] += u * (w[i + 1] - w[i]);
+			const	f = w[0] + u * (w[1] - w[0]), df = n * (w[1] - w[0]);
+			if (f === 0)
+				break;
+			if ((f < 0) === rising)
+				lo = u;
+			else
+				hi = u;
+			let		next = u - f / df;
+			if (!(next > lo && next < hi))
+				next = (lo + hi) / 2;
+			const	step = Math.abs(next - u) * width;
+			u = next;
+			if (step <= 2.3e-16 * Math.abs(t0 + u * width) || (hi - lo) * width <= 1e-300)
+				break;
+		}
+		return t0 + u * width;
+	}
+}
+
+//-----------------------------------------------------------------------------
 //	real roots
 //-----------------------------------------------------------------------------
+
+// the roots of the monic cubic x³ + k2 x² + k1 x + k0 by Cardano's formula (trigonometric where all three are real)
+function cubicFormula(k: number[]): number[] {
+	const	e	= k[2] / 3;
+	const	f	= e * e - k[1] / 3;
+	const	g	= (e * k[1] - k[0]) / 2 - e * e * e;
+	const	h	= g * g - f * f * f;
+
+	if (h < 0) {
+		//3 real roots
+		const	angle	= Math.atan2(real.copySign(Math.sqrt(-h), g), g) / 3;
+		const	c		= Math.cos(angle), s = Math.sin(angle);
+		const	rf		= Math.sqrt(f);
+		return [
+			2 * rf * c - e,
+			-rf * (c + sqrt3 * s) - e,
+			-rf * (c - sqrt3 * s) - e,
+		].sort((a, b) => a - b);
+
+	} else if (h > 0) {
+		//1 real root, 2 imaginary (y + iz) & (y - iz)
+		const	rh = Math.sqrt(h);
+		const	x = Math.cbrt(g + rh);
+		const	y = Math.cbrt(g - rh);
+		return [x + y - e, /*-0.5 * (x + y) - e,	sqrt3 / 2 * (x - y)*/];
+	} else {
+		// a double root and another, or (f = 0) all three equal
+		return f ? [2 * g / f - e, -g / f - e].sort((a, b) => a - b) : [-e];
+	}
+}
+
+// the real roots of the monic quartic x⁴ + k3 x³ + k2 x² + k1 x + k0 by Ferrari's method
+function quarticFormula(k: number[], epsilon: number): number[] {
+	//  substitute x = y - A/4 to eliminate cubic term:
+	//	x^4 + px^2 + qx + r = 0
+	const a2	= k[3] * k[3];
+	const p		= k[2] - 3 * a2 / 8;
+	const q		= a2 * k[3] / 8 - k[3] * k[2] / 2 + k[1];
+	const t		= -3 * a2 * a2 / 256 + a2 * k[2] / 16 - k[3] * k[1] / 4 + k[0];
+
+	let roots3;
+	if (Math.abs(t) < epsilon) {
+		// no absolute term: y(y^3 + py + q) = 0
+		roots3 = [0, ...normPolyRealRootsN([q, p, 0], epsilon)];
+	} else {
+		// solve the resolvent cubic ...
+		const r 	= normPolyRealRootsN([-q * q / 8, p * p / 4 - t, p], epsilon);
+		// its largest root polished: where that is tiny beside p, the cubic's formula loses it to cancellation
+		let		m	= Math.max(...r);
+		for (let i = 0; i < 3; i++) {
+			const	f = ((m + p) * m + p * p / 4 - t) * m - q * q / 8, df = (3 * m + 2 * p) * m + p * p / 4 - t;
+			if (df)
+				m -= f / df;
+		}
+		const v 	= Math.sqrt(m * 2);
+		const u 	= m > 0 ? q / Math.sqrt(m * 8) : 0;
+		roots3 = [...normPolyRealRootsN([m + p / 2 - u, v], epsilon), ...normPolyRealRootsN([m + p / 2 + u, -v], epsilon)];
+	}
+	return roots3.map(r => r - k[3] / 4);
+}
 
 function normPolyRealRootsN(k: number[], epsilon: number): number[] {
 	let zeros = 0;
@@ -1947,7 +2113,7 @@ function normPolyRealRootsN(k: number[], epsilon: number): number[] {
 		return normal(k);
 	}
 
-	function normal(k: number[]) {
+	function normal(k: number[]): number[] {
 		switch (k.length) {
 			case 1:
 				return [-k[0]];
@@ -1966,61 +2132,63 @@ function normPolyRealRootsN(k: number[], epsilon: number): number[] {
 				}
 			}
 			case 3: {
-				const	e	= k[2] / 3;
-				const	f	= e * e - k[1] / 3;
-				const	g	= (e * k[1] - k[0]) / 2 - e * e * e;
-				const	h	= g * g - f * f * f;
-			
-				if (h < 0) {
-					//3 real roots
-					const	angle	= Math.atan2(real.copySign(Math.sqrt(-h), g), g) / 3;
-					const	c		= Math.cos(angle), s = Math.sin(angle);
-					const	rf		= Math.sqrt(f);
-					return [
-						2 * rf * c - e,
-						-rf * (c + sqrt3 * s) - e,
-						-rf * (c - sqrt3 * s) - e,
-					].sort((a, b) => a - b);
-			
-				} else if (h > 0) {
-					//1 real root, 2 imaginary (y + iz) & (y - iz)
-					const	rh = Math.sqrt(h);
-					const	x = Math.cbrt(g + rh);
-					const	y = Math.cbrt(g - rh);
-					return [x + y - e, /*-0.5 * (x + y) - e,	sqrt3 / 2 * (x - y)*/];
-				} else {
-					//3 real and equal
-					return [Math.cbrt(-k[0])];
+				// the root farthest from 0 is the formula's surest, polished; the others are the quadratic left when it is divided out,
+				// from whichever coefficients do not cancel (where one root is huge beside the others, the formula loses those)
+				const	r	= cubicFormula(k);
+				let		x	= r.reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a);
+				for (let i = 0; i < 8; i++) {
+					const	f = ((x + k[2]) * x + k[1]) * x + k[0], df = (3 * x + 2 * k[2]) * x + k[1], step = df ? f / df : 0;
+					x -= step;
+					if (Math.abs(step) <= 1e-15 * Math.abs(x))
+						break;
 				}
+				if (!x)
+					return r;
+				// x³ + k2 x² + k1 x + k0 = (x - r)(x² + p x + q)
+				const	q	= -k[0] / x, p = x * x >= Math.abs(q) ? (q - k[1]) / x : k[2] + x;
+				const	rest = normal([q, p]);
+				return rest.includes(x) ? rest : insertSorted(rest, x);
 			}
 			case 4: {
-				//  substitute x = y - A/4 to eliminate cubic term:
-				//	x^4 + px^2 + qx + r = 0
-				const a2	= k[3] * k[3];
-				const p		= k[2] - 3 * a2 / 8;
-				const q		= a2 * k[3] / 8 - k[3] * k[2] / 2 + k[1];
-				const t		= -3 * a2 * a2 / 256 + a2 * k[2] / 16 - k[3] * k[1] / 4 + k[0];
-
-				let roots3;
-				if (Math.abs(t) < epsilon) {
-					// no absolute term: y(y^3 + py + q) = 0
-					roots3 = [0, ...normPolyRealRootsN([q, p, 0], epsilon)];
-				} else {
-					// solve the resolvent cubic ...
-					const r 	= normPolyRealRootsN([-q * q / 8, p * p / 4 - t, p], epsilon);
-					const m 	= Math.max(...r);
-					const v 	= Math.sqrt(m * 2);
-					const u 	= q / Math.sqrt(m * 8);
-					roots3 = [...normPolyRealRootsN([m + p / 2 - u, v], epsilon), ...normPolyRealRootsN([m + p / 2 + u, -v], epsilon)];
+				// as for a cubic: the real root farthest from 0, polished, and the cubic left when it is divided out
+				const	r	= quarticFormula(k, epsilon);
+				if (!r.length)
+					return r;
+				let		x	= r.reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a);
+				for (let i = 0; i < 8; i++) {
+					const	f = (((x + k[3]) * x + k[2]) * x + k[1]) * x + k[0], df = ((4 * x + 3 * k[3]) * x + 2 * k[2]) * x + k[1], step = df ? f / df : 0;
+					x -= step;
+					if (Math.abs(step) <= 1e-15 * Math.abs(x))
+						break;
 				}
-				return roots3.map(r => r - k[3] / 4);
+				if (!x)
+					return r;
+				// x⁴ + k3 x³ + k2 x² + k1 x + k0 = (x - r)(x³ + a x² + b x + c), from the end that does not cancel
+				let		a: number, b: number, c: number;
+				if (x * x * x * x >= Math.abs(k[0])) {
+					c = -k[0] / x;
+					b = (c - k[1]) / x;
+					a = (b - k[2]) / x;
+				} else {
+					a = k[3] + x;
+					b = k[2] + x * a;
+					c = k[1] + x * b;
+				}
+				const	rest = normal([c, b, a]);
+				return rest.includes(x) ? rest : insertSorted(rest, x);
 			}
 
 			default: {
 				const pN = new polynomialN(k);
 				const d1 = pN.deriv();
 				const d2 = d1.deriv();
-				return sturmIsolateIntervalsN(pN).map(i => halleyN(pN, d1, d2, bisectRootN(pN, i.min, i.max, epsilon)));
+				// rounding in the Sturm sequence can count roots where the polynomial only comes near 0 (a complex pair close to the
+				// axis): each is kept only if it changes sign across its interval, or is 0 to within the rounding of evaluating it
+				const	slack	= (x: number) => 4 * k.length * Number.EPSILON * k.reduceRight((s, c) => s * Math.abs(x) + Math.abs(c), 1);
+				return sturmIsolateIntervalsN(pN).flatMap(i => {
+					const	x = halleyN(pN, d1, d2, bisectRootN(pN, i.min, i.max, epsilon));
+					return pN.evaluate(i.min) * pN.evaluate(i.max) < 0 || Math.abs(pN.evaluate(x)) <= slack(x) ? [x] : [];
+				});
 			}
 		}
 	}
@@ -2201,6 +2369,11 @@ function sturmIsolateIntervalsN(pN: polynomialN) {
 	for (;;) {
 		while (count > 1) {
 			const mid = 0.5 * (lower + upper);
+			// no float between them: a multiple root, or roots rounding cannot tell apart, which is one root here
+			if (!(lower < mid && mid < upper)) {
+				count = 1;
+				break;
+			}
 			const lowerCount = countRootsInInterval(lower, mid);
 			if (lowerCount < count)
 				stack.push([mid, upper, count - lowerCount]);
@@ -2285,6 +2458,11 @@ function sturmIsolateIntervalsT<T extends scalar<T>>(pN: PolynomialN<T>, epsilon
 		while (count > 1) {
 			// split interval
 			const mid = lower.add(upper).scale(0.5);
+			// nothing between them in T's precision: a multiple root, or roots rounding cannot tell apart, which is one root here
+			if (!(lower.lt(mid) && mid.lt(upper))) {
+				count = 1;
+				break;
+			}
 			const lowerCount = countRootsInInterval(lower, mid);
 			if (lowerCount < count)
 				stack.push([mid, upper, count - lowerCount]);

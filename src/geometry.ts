@@ -1,6 +1,7 @@
 import type {groupOps} from './core.js'
-import {vops, float2, float2x3, normalise, approx_equal, mid, lerp} from './vector.js';
+import {vops, float2, float2x3, normalise, approx_equal, mid, lerp, float3, float3x4, extent, extentV, type extentOf } from './vector.js';
 import { type coeffOps, Polynomial, refine_roots, legendreTable} from './polynomial.js';
+import real from './real.js';
 
 const unitSquare	= new float2.extent(float2(0, 0), float2(1, 1));
 const TAU			= 2 * Math.PI;
@@ -128,13 +129,13 @@ export function nearestOnCurve<V extends vops<V>>(c: {evaluate(t: number): V, ta
 	return nearest([...all, ...all.map(refine)]);
 }
 
-function distanceSqBetween<V extends vops<V>>(a: V, b: V) {
+function distSq<V extends vops<V>>(a: V, b: V) {
 	return a.sub(b).lensq();
 }
 
 // the vector maths of shape's distanceSq, where a vector type is in scope: a generic distanceSq would stop overrides specialising
 function distanceSqTo<V extends vops<V>>(s: {closestPoint(p: V): V}, p: V) {
-	return s.closestPoint(p).sub(p).lensq();
+	return distSq(s.closestPoint(p), p);
 }
 
 export function distanceToPoint<T extends vops<T>>(b: shape<T>, p: T, steps = 10): number {
@@ -255,7 +256,7 @@ export class circle extends shape<float2> {
 		return ellipseArc.ofParams(float2x3(float2(this.radius, 0), float2(0, this.radius), this.centre), t0, t1);
 	}
 	transform(m: float2x3)	{ return this.slice(0, 1).transform(m); }
-
+	support(d: float2)	{ return d.scale(this.radius).add(this.centre); }
 }
 
 export class ellipse extends shape<float2> {
@@ -352,8 +353,8 @@ export function ellipseStationary(radii: float2, p: float2): float2[] {
 	return pts;
 }
 
-/** A piece of an ellipse: frame maps the unit circle onto the ellipse, its x and y columns being the ellipse's perpendicular axes,
- *  and the arc goes from angle theta0 through sweep in the unit circle's space */
+// A piece of an ellipse: frame maps the unit circle onto the ellipse, its x and y columns being the ellipse's perpendicular axes,
+// and the arc goes from angle theta0 through sweep in the unit circle's space
 export class ellipseArc extends shape<float2> {
 	// the piece from t0 to t1 of the whole ellipse that frame makes, parameterised as circle and ellipse are, once round in [0, 1]
 	static ofParams(frame: float2x3, t0: number, t1: number) {
@@ -402,11 +403,101 @@ export class ellipseArc extends shape<float2> {
 	}
 }
 
-/** For any frame (a sheared one too), the same ellipse with the frame's columns turned onto its perpendicular axes, and an
- *  angle theta in the frame's unit circle turned to match, so that the frames take their angles to the same point */
+// For any frame (a sheared one too), the same ellipse with the frame's columns turned onto its perpendicular axes, and an
+// angle theta in the frame's unit circle turned to match, so that the frames take their angles to the same point
 export function ellipseAxes(frame: float2x3, theta: number): [float2x3, number] {
 	const	x = frame.x, y = frame.y, phi = Math.atan2(2 * x.dot(y), x.lensq() - y.lensq()) / 2, c = Math.cos(phi), s = Math.sin(phi);
 	return [float2x3(x.scale(c).add(y.scale(s)), y.scale(c).sub(x.scale(s)), frame.z), theta - phi];
+}
+
+// the real roots of a + b t + c t², taken without cancellation
+function quadraticRoots(a: number, b: number, c: number): number[] {
+	if (c === 0)
+		return b === 0 ? [] : [-a / b];
+	const	d = b * b - 4 * a * c;
+	if (d < 0)
+		return [];
+	const	q = -(b + (b < 0 ? -1 : 1) * Math.sqrt(d)) / 2;
+	return q === 0 ? [0] : [q / c, a / q];
+}
+
+function createInstance<T extends new (...args: any) => any>(ctor: T, ...args: ConstructorParameters<T>): InstanceType<T> {
+	return new ctor(...args);
+}
+
+// An arc of an ellipse under half a turn as a rational quadratic bezier: p1 is where the tangents at its ends meet, and has weight w,
+// the cosine of half the turn in the ellipse's unit circle (the ends have weight 1)
+export class rationalBezier2 extends shape<float2> {
+	constructor(public p0: float2, public p1: float2, public p2: float2, public w: number) { super(); }
+	create(p0: float2, p1: float2, p2: float2, w: number): this {
+		return new (this.constructor as new(p0: float2, p1: float2, p2: float2, w: number)=>this)(p0, p1, p2, w);
+	}
+	create2(...args: ConstructorParameters<typeof rationalBezier2>): this {
+		return new (this.constructor as new(...args: any)=>this)(...args);
+	}
+
+	evaluate(t: number) {
+		const	s = 1 - t, a = s * s, b = 2 * s * t * this.w, c = t * t, d = a + b + c;
+		return float2(
+			(a * this.p0.x + b * this.p1.x + c * this.p2.x) / d,
+			(a * this.p0.y + b * this.p1.y + c * this.p2.y) / d
+		);
+	}
+	tangent(t: number) {
+		const	s = 1 - t, w = this.w, a = w * s * s, b = s * t, c = w * t * t, d = s * s + 2 * w * s * t + t * t, k = 2 / (d * d);
+		const	{p0, p1, p2} = this;
+		return float2(
+			k * (a * (p1.x - p0.x) + b * (p2.x - p0.x) + c * (p2.x - p1.x)),
+			k * (a * (p1.y - p0.y) + b * (p2.y - p0.y) + c * (p2.y - p1.y))
+		);
+	}
+	evaluateWithDir(t: number) {
+		return {pos: this.evaluate(t), dir: this.tangent(t)};
+	}
+	// where the tangent's x or y is zero: each is a quadratic
+	monotoneBreaks() {
+		const	{p0, p1, p2, w} = this;
+		const	roots = (a: number, b: number, c: number) => quadraticRoots(w * a, b - 2 * w * a, w * a - b + w * c);
+		return [...roots(p1.x - p0.x, p2.x - p0.x, p2.x - p1.x), ...roots(p1.y - p0.y, p2.y - p0.y, p2.y - p1.y)];
+	}
+	// the arc lies in the triangle of its points, so a coordinate of p1 between those of the ends is monotone
+	bounds() {
+		const	ext = float2.extent.from([this.p0, this.p2]);
+		if (!ext.contains(this.p1)) {
+			for (const t of this.monotoneBreaks()) {
+				if (t > 0 && t < 1)
+					ext.add(this.evaluate(t));
+			}
+		}
+		return ext;
+	}
+	// where (P - p) . P' is zero: with P = N / D, (N - pD) . (N'D - ND') is a quartic
+	closestParam(p: float2) {
+		const	{p0, p1, p2, w} = this;
+		const	q0		= p0.sub(p), q1 = p1.sub(p).scale(2 * w), q2 = p2.sub(p), a = p1.sub(p0), b = p2.sub(p0), c = p2.sub(p1);
+		const	r		= [q0, q1.sub(q0.scale(2)), q0.sub(q1).add(q2)];
+		const	d		= [a.scale(w), b.sub(a.scale(2 * w)), a.scale(w).sub(b).add(c.scale(w))];
+		const	f		= [0, 0, 0, 0, 0];
+		r.forEach((ri, i) => d.forEach((dj, j) => f[i + j] += ri.dot(dj)));
+		const	poly	= Polynomial(f);
+		const	ts		= refine_roots(poly, poly.realRoots(), 2).filter(t => t > 0 && t < 1);
+		return [0, 1, ...ts].reduce((best, t) => this.evaluate(t).sub(p).lensq() < this.evaluate(best).sub(p).lensq() ? t : best);
+	}
+	// the piece's middle point is the homogeneous curve's blossom at (t0, t1), whose weights are then made 1 at its ends. That
+	// reparameterises it, so a piece's parameters are not the arc's: cut pieces from the arc itself
+	slice(t0: number, t1: number) {
+		const	{p0, p1, p2, w} = this;
+		const	s0	= 1 - t0, s1 = 1 - t1;
+		const	a	= s0 * s1, b = (s0 * t1 + t0 * s1) * w, c = t0 * t1, q = a + b + c;
+		const	d	= (t: number) => (1 - t) * (1 - t) + 2 * w * t * (1 - t) + t * t;
+		return this.create(this.evaluate(t0), float2((a * p0.x + b * p1.x + c * p2.x) / q, (a * p0.y + b * p1.y + c * p2.y) / q), this.evaluate(t1), q / Math.sqrt(d(t0) * d(t1)));
+	}
+	reverse()	{
+		return this.create(this.p2, this.p1, this.p0, this.w);
+	}
+	transform(m: float2x3) {
+		return this.create(m.mulPos(this.p0), m.mulPos(this.p1), m.mulPos(this.p2), this.w);
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -478,7 +569,8 @@ export class bezier2<T extends groupOps<T>> extends shape<T> implements groupOps
 			this.c0.add(this.c2).sub(this.c1.scale(2)),	//t^2
 		]) as polynomialOf<T>;
 	}
-	bounds(this: shape<vector<T>> & {control: vector<T>[]}): extentOf<T>				{ return extent(this.control); }
+	reverse()	{ return new bezier2(this.c2, this.c1, this.c0); }
+	bounds(this: shape<vector<T>> & {control: vector<T>[]}): extentOf<T>						{ return extent(this.control); }
 	closestParam(this: shape<vector<T>> & {spline(): polynomialOf<vector<T>>}, q: vector<T>)	{ return closestOnPolynomial(this.spline(), q).t; }
 	transform(this: bezier2<float2>, m: float2x3)	{ return new bezier2(m.mulPos(this.c0), m.mulPos(this.c1), m.mulPos(this.c2)); }
 }
@@ -544,7 +636,8 @@ export class bezier3<T extends groupOps<T>> extends shape<T> implements groupOps
 			this.c3.sub(this.c0).add(this.c1.sub(this.c2).scale(3))	//t^3
 		]) as polynomialOf<T>;
 	}
-	bounds(this: shape<vector<T>> & {control: vector<T>[]}): extentOf<T>				{ return extent(this.control); }
+	reverse()	{ return new bezier3(this.c3, this.c2, this.c1, this.c0); }
+	bounds(this: shape<vector<T>> & {control: vector<T>[]}): extentOf<T>						{ return extent(this.control); }
 	closestParam(this: shape<vector<T>> & {spline(): polynomialOf<vector<T>>}, q: vector<T>)	{ return closestOnPolynomial(this.spline(), q).t; }
 	transform(this: bezier3<float2>, m: float2x3)	{ return new bezier3(m.mulPos(this.c0), m.mulPos(this.c1), m.mulPos(this.c2), m.mulPos(this.c3)); }
 }
@@ -620,24 +713,27 @@ abstract class spline<T extends groupOps<T>, S extends piece<T>> extends shape<T
 
 	bounds(this: spline<vector<T>, piece<vector<T>>>): extentOf<T>		{ return extent(this.control); }
 	closestParam(this: spline<vector<T>, piece<vector<T>>>, q: vector<T>): number {
-		let best = 0, bestDistSq = Infinity;
+		let bestT = 0, bestD2 = Infinity;
 		let n = 0;
 		for (const i of this) {
 			const t = i.closestParam(q);
-			const distSq = distanceSqBetween(i.evaluate(t), q);
-			if (distSq < bestDistSq) {
-				best = t + n;
-				bestDistSq = distSq;
+			const d2 = distSq(i.evaluate(t), q);
+			if (d2 < bestD2) {
+				bestT = t + n;
+				bestD2 = d2;
 			}
 			++n;
 		}
-		return best / this.length;
+		return bestT / this.length;
+	}
+	reverse() {
+		return this.create([...this.control].reverse(), this.closed);
 	}
 }
 
 export class polygon<T extends vops<T>> extends spline<T, line<T>> {
 	constructor(control: T[], closed = true) { super(control, closed); }
-	get degree()					{ return 1; }
+	get degree()		{ return 1; }
 	piece([a, b]: T[])	{ return new line(a, b); }
 
 	// the two coordinate axes to flatten onto: for 3D, drop the axis the Newell normal points along most
@@ -682,12 +778,12 @@ export class polygon<T extends vops<T>> extends spline<T, line<T>> {
 }
 
 export class bezierSpline2<T extends groupOps<T>> extends spline<T, bezier2<T>> {
-	get degree()						{ return 2; }
+	get degree()				{ return 2; }
 	piece([a, b, c]: T[])		{ return new bezier2(a, b, c); }
 }
 
 export class bezierSpline3<T extends groupOps<T>> extends spline<T, bezier3<T>> {
-	get degree()						{ return 3; }
+	get degree()				{ return 3; }
 	piece([a, b, c, d]: T[])	{ return new bezier3(a, b, c, d); }
 }
 
@@ -772,9 +868,6 @@ export function reduce_spline(b: bezier3<float2>, max: number, tol: number) : be
 //	3D
 //-----------------------------------------------------------------------------
 
-import real from './real.js';
-import { float3, float3x4, extent, extentV, type extentOf } from './vector.js';
-
 type Interval = real.extent;
 const Interval = (a: number, b: number) => new real.extent(a, b);
 
@@ -844,7 +937,7 @@ export class parallelogram3d extends surface<float3> {
 		const	size = r.size();
 		return new parallelogram3d(o.add(a.scale(r.min.x)).add(b.scale(r.min.y)), a.scale(size.x), b.scale(size.y));
 	}
-	evaluate(uv: float2)		{ return this.frame.mulPos(float3.extend(uv)); }
+	evaluate(uv: float2)		{ return this.frame.mulPos(uv.extend()); }
 	du()						{ return this.frame.x; }
 	dv()						{ return this.frame.y; }
 	closestParam(p: float3)		{ const q = this.iframe.mulPos(p); return float2(q.x, q.y); }
@@ -966,8 +1059,11 @@ const level		= (a: float3, b: float3) => Math.abs(a.len() - b.len()) <= 1e-12 * 
 const similar	= (m: float3x4) => square(m.x, m.y) && square(m.y, m.z) && square(m.z, m.x) && level(m.x, m.y) && level(m.y, m.z);
 
 /** A unit shape in its own space, as affine3d places it */
-export interface unit3d extends Pick<surfaceI<float3>, 'evaluate' | 'du' | 'dv'> {
+export interface unit3d {
 	kind: 'sphere' | 'cylinder' | 'cone';
+	evaluate(uv: float2): float3;
+	du(uv: float2): float3;
+	dv(uv: float2): float3;
 	box(r: float2.extent): float3.extent;		// holding the image of r
 	roots(o: float3, d: float3): number[];		// where o + s d meets it
 	param(q: float3, u0: number): float2;			// of the point of it nearest q, an angle u taken into [u0, u0 + 2π)
@@ -984,10 +1080,10 @@ export const SPHERE: unit3d = {
 		const	cv = cosI(r.min.y, r.max.y);
 		return box3(cv.mul(cosI(r.min.x, r.max.x)), cv.mul(sinI(r.min.x, r.max.x)), sinI(r.min.y, r.max.y));
 	},
-	roots:	(o, d) => quadratic(d.lensq(), o.dot(d), o.lensq() - 1),
+	roots:		(o, d) => quadratic(d.lensq(), o.dot(d), o.lensq() - 1),
 	// latitude by atan2, not asin, which loses half its digits near a pole
-	param:	(q, u0) => float2(wrap(Math.atan2(q.y, q.x), u0), Math.atan2(q.z, Math.hypot(q.x, q.y))),
-	keeps:	similar,
+	param:		(q, u0) => float2(wrap(Math.atan2(q.y, q.x), u0), Math.atan2(q.z, Math.hypot(q.x, q.y))),
+	keeps:		similar,
 };
 
 /** x² + y² = 1, over angle u and height v */
@@ -997,9 +1093,9 @@ export const CYLINDER: unit3d = {
 	du:			({x: u}) => float3(-Math.sin(u), Math.cos(u), 0),
 	dv:			() => float3(0, 0, 1),
 	box:		r => box3(cosI(r.min.x, r.max.x), sinI(r.min.x, r.max.x), Interval(r.min.y, r.max.y)),
-	roots:	(o, d) => quadratic(d.x * d.x + d.y * d.y, o.x * d.x + o.y * d.y, o.x * o.x + o.y * o.y - 1),
-	param:	(q, u0) => float2(wrap(Math.atan2(q.y, q.x), u0), q.z),
-	keeps:	m => square(m.x, m.y) && level(m.x, m.y) && square(m.z, m.x) && square(m.z, m.y),
+	roots:		(o, d) => quadratic(d.x * d.x + d.y * d.y, o.x * d.x + o.y * d.y, o.x * o.x + o.y * o.y - 1),
+	param:		(q, u0) => float2(wrap(Math.atan2(q.y, q.x), u0), q.z),
+	keeps:		m => square(m.x, m.y) && level(m.x, m.y) && square(m.z, m.x) && square(m.z, m.y),
 };
 
 /** x² + y² = z², over angle u and height v (which is also the radius there): both nappes, the lower one where v < 0 */
@@ -1012,13 +1108,13 @@ export const CONE: unit3d = {
 		const	h = Interval(r.min.y, r.max.y);
 		return box3(h.mul(cosI(r.min.x, r.max.x)), h.mul(sinI(r.min.x, r.max.x)), h);
 	},
-	roots:	(o, d) => quadratic(d.x * d.x + d.y * d.y - d.z * d.z, o.x * d.x + o.y * d.y - o.z * d.z, o.x * o.x + o.y * o.y - o.z * o.z),
+	roots:		(o, d) => quadratic(d.x * d.x + d.y * d.y - d.z * d.z, o.x * d.x + o.y * d.y - o.z * d.z, o.x * o.x + o.y * o.y - o.z * o.z),
 	// in the half plane through the axis and q, the nearer of the two lines the cone meets it in: up at u, or down at u + π
-	param:	(q, u0) => {
+	param:		(q, u0) => {
 		const	r = Math.hypot(q.x, q.y), up = Math.max(0, (r + q.z) / 2), down = Math.max(0, (r - q.z) / 2), a = Math.atan2(q.y, q.x);
 		return (r - up) ** 2 + (q.z - up) ** 2 <= (r - down) ** 2 + (q.z + down) ** 2 ? float2(wrap(a, u0), up) : float2(wrap(a + Math.PI, u0), -down);
 	},
-	keeps:	similar,
+	keeps:		similar,
 };
 
 /**
@@ -1035,6 +1131,7 @@ export class affine3d extends surface<float3> {
 	get uvFrame()					{ return float2x3.toBox(this.span); }
 	private local(uv: float2)		{ return this.span.min.add(uv.mul(this.span.size())); }
 	private uv(q: float2)			{ return q.sub(this.span.min).div(this.span.size()); }
+
 	evaluate(uv: float2)			{ return this.frame.mulPos(this.shape.evaluate(this.local(uv))); }
 	du(uv: float2)					{ return this.frame.mulDir(this.shape.du(this.local(uv))).scale(this.span.size().x); }
 	dv(uv: float2)					{ return this.frame.mulDir(this.shape.dv(this.local(uv))).scale(this.span.size().y); }
